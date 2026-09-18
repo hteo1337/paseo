@@ -16,6 +16,7 @@ function makeConfig(overrides: Partial<MutableDaemonConfig> = {}): MutableDaemon
     browserTools: { enabled: false },
     providers: {},
     metadataGeneration: { providers: [] },
+    promptSuggestions: { enabled: true },
     autoArchiveAfterMerge: false,
     enableTerminalAgentHooks: false,
     appendSystemPrompt: "",

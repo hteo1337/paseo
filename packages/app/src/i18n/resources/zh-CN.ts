@@ -139,6 +139,10 @@ export const zhCN: TranslationResources = {
       fallback: "输入消息...",
       terminal: "Prompt",
     },
+    promptSuggestions: {
+      a11yLabel: "建议的提示词，按 Tab 采用",
+      chipAccessibilityLabel: "使用建议：{{text}}",
+    },
     input: {
       accessibilityLabel: "给 Agent 发消息...",
       terminalAccessibilityLabel: "Terminal prompt",
@@ -3264,6 +3268,11 @@ export const zhCN: TranslationResources = {
           hint: "允许 Paseo 和插件为智能体提供工具。",
           accessibilityLabel: "启用工具",
           updateFailed: "无法更新工具设置。",
+        },
+        promptSuggestions: {
+          title: "建议下一条提示",
+          hint: "Agent 完成后，建议接下来可以问什么",
+          accessibilityLabel: "建议下一条提示",
         },
         systemPrompt: {
           title: "System prompt",

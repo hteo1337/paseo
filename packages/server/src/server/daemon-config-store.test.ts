@@ -43,6 +43,7 @@ function reloadableConfig(
     browserTools: { enabled: daemon.browserTools?.enabled ?? false },
     providers: (agents.providers ?? {}) as MutableDaemonConfig["providers"],
     metadataGeneration: { providers: agents.metadataGeneration?.providers ?? [] },
+    promptSuggestions: promptSuggestionsFrom(agents),
     autoArchiveAfterMerge: daemon.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: daemon.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: agents.idleRuntimeCleanup !== false,
@@ -59,6 +60,12 @@ function reloadableConfig(
     pluginsEnabled: persisted.pluginsEnabled ?? false,
     plugins: persisted.plugins ?? {},
   };
+}
+
+function promptSuggestionsFrom(
+  agents: NonNullable<PersistedConfig["agents"]>,
+): MutableDaemonConfig["promptSuggestions"] {
+  return { enabled: agents.promptSuggestions?.enabled ?? true };
 }
 
 describe("applyMutableProviderConfigToOverrides", () => {
@@ -212,6 +219,30 @@ describe("DaemonConfigStore", () => {
     const defaultReload = await store.reload();
     expect(defaultReload.appliedPaths).toContain("daemon.relay.requireProtectedSecurity");
     expect(store.get().relay?.requireProtectedSecurity).toBe(true);
+  });
+
+  test("patch persists the prompt-suggestions switch and emits its field change", async () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
+    tempDirs.push(paseoHome);
+    const store = new DaemonConfigStore(paseoHome, {
+      relay: { enabled: false },
+      mcp: { injectIntoAgents: false },
+      browserTools: { enabled: false },
+      providers: {},
+      metadataGeneration: { providers: [] },
+      promptSuggestions: { enabled: true },
+      autoArchiveAfterMerge: false,
+      enableTerminalAgentHooks: false,
+      appendSystemPrompt: "",
+    });
+    const changes: unknown[] = [];
+    store.onFieldChange("promptSuggestions.enabled", (value) => changes.push(value));
+
+    await store.patch({ promptSuggestions: { enabled: false } });
+
+    expect(changes).toEqual([false]);
+    expect(store.get().promptSuggestions?.enabled).toBe(false);
+    expect(loadPersistedConfig(paseoHome).agents?.promptSuggestions?.enabled).toBe(false);
   });
 
   test("patch round-trips agent profiles through the strictly-parsed persisted config", async () => {
