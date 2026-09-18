@@ -2853,6 +2853,11 @@ export const en = {
         "Example: Write in Simplified Chinese. Keep phrasing consistent across titles and commits. Do not use em dashes.",
       docs: "Docs",
       saveError: "Unable to update metadata generation",
+      suggestionModel: "Suggestion model",
+      suggestionShared: "Same",
+      suggestionCustom: "Custom",
+      suggestionSharedHint: "Suggestions use the model above",
+      suggestionCustomHint: "Suggestions, drafted answers and new-chat ideas use this model",
     },
     voice: {
       offline: "Connect to this host to configure voice.",
