@@ -21,6 +21,7 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { buildSelectableProviderSelectorProviders } from "@/provider-selection/provider-selection";
 import { useHostFeature } from "@/runtime/host-features";
 import { settingsStyles } from "@/styles/settings";
+import { SuggestionModelRow } from "./suggestion-model-row";
 
 const METADATA_GENERATION_DOCS_URL = "https://paseo.sh/docs/metadata-generation";
 type SelectionMode = "automatic" | "preferred";
@@ -295,6 +296,14 @@ export function MetadataGenerationPage({ serverId }: { serverId: string }) {
   const { config, isLoading: isConfigLoading, patchConfig } = useDaemonConfig(serverId);
   // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
   const supportsInstructions = useHostFeature(serverId, "metadataGenerationInstructions");
+  const snapshot = useProvidersSnapshot(serverId);
+  const preferredProvider = config?.metadataGeneration.promptSuggestions?.providers?.[0]?.provider;
+  const providers = useMemo(
+    () => buildSelectableProviderSelectorProviders(snapshot.entries, {
+      selectedProvider: preferredProvider ?? null,
+    }),
+    [preferredProvider, snapshot.entries],
+  );
   const docsLink = useMemo(
     () => ({ href: METADATA_GENERATION_DOCS_URL, label: t("settings.metadataGeneration.docs") }),
     [t],
@@ -328,6 +337,13 @@ export function MetadataGenerationPage({ serverId }: { serverId: string }) {
             patchConfig={patchConfig}
           />
         ) : null}
+        <SuggestionModelRow
+          serverId={serverId}
+          metadataGeneration={config.metadataGeneration}
+          patchConfig={patchConfig}
+          providers={providers}
+          snapshot={snapshot}
+        />
       </SettingsCard>
     </SettingsSection>
   );
