@@ -139,6 +139,10 @@ export const ar: TranslationResources = {
       fallback: "رسالة...",
       terminal: "Prompt",
     },
+    promptSuggestions: {
+      a11yLabel: "اقتراح رسالة، اضغط Tab للقبول",
+      chipAccessibilityLabel: "استخدام الاقتراح: {{text}}",
+    },
     input: {
       accessibilityLabel: "وكيل الرسائل...",
       terminalAccessibilityLabel: "Terminal prompt",
@@ -3326,6 +3330,11 @@ export const ar: TranslationResources = {
           hint: "يسمح لـ Paseo والإضافات بتوفير الأدوات للوكلاء.",
           accessibilityLabel: "تمكين الأدوات",
           updateFailed: "تعذر تحديث الأدوات.",
+        },
+        promptSuggestions: {
+          title: "اقتراح الرسائل التالية",
+          hint: "بعد انتهاء الوكيل، اقترح ما يمكن طلبه بعد ذلك",
+          accessibilityLabel: "اقتراح الرسائل التالية",
         },
         systemPrompt: {
           title: "موجه النظام",

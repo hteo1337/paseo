@@ -141,6 +141,10 @@ export const fr: TranslationResources = {
       fallback: "Message…",
       terminal: "Prompt",
     },
+    promptSuggestions: {
+      a11yLabel: "Suggestion de message, appuyez sur Tab pour accepter",
+      chipAccessibilityLabel: "Utiliser la suggestion : {{text}}",
+    },
     input: {
       accessibilityLabel: "Écrire à l’agent…",
       terminalAccessibilityLabel: "Prompt du terminal",
@@ -3363,6 +3367,11 @@ export const fr: TranslationResources = {
           hint: "Autorise Paseo et les plugins à fournir des outils aux agents.",
           accessibilityLabel: "Activer les outils",
           updateFailed: "Impossible de mettre à jour les outils.",
+        },
+        promptSuggestions: {
+          title: "Suggérer les prochains messages",
+          hint: "Quand un agent a terminé, proposer quoi demander ensuite",
+          accessibilityLabel: "Suggérer les prochains messages",
         },
         systemPrompt: {
           title: "Prompt système",
