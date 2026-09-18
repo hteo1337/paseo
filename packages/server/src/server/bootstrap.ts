@@ -1987,6 +1987,9 @@ export async function createPaseoDaemon(
               workspaceArchiveOperations,
               config.pushNotifications,
             );
+            wsServer.setPromptSuggestionRequester((agentId) =>
+              promptSuggestions.requestFor(agentId),
+            );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
             providerSnapshotManager.settlePluginProviders();
