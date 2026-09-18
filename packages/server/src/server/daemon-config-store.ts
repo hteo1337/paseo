@@ -35,7 +35,7 @@ interface SupportedMutableConfigPatch {
   browserTools?: { enabled?: boolean };
   providers?: MutableDaemonConfig["providers"];
   removeProviders?: string[];
-  metadataGeneration?: Partial<MutableDaemonConfig["metadataGeneration"]>;
+  metadataGeneration?: MutableDaemonConfigPatch["metadataGeneration"];
   promptSuggestions?: MutableDaemonConfig["promptSuggestions"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
@@ -390,20 +390,6 @@ function pickRelayPatch(
   return Object.keys(picked).length > 0 ? { relay: picked } : {};
 }
 
-function pickMetadataGenerationPatch(
-  metadataGeneration: MutableDaemonConfigPatch["metadataGeneration"],
-): Pick<SupportedMutableConfigPatch, "metadataGeneration"> {
-  const picked: NonNullable<SupportedMutableConfigPatch["metadataGeneration"]> = {
-    ...(metadataGeneration?.providers !== undefined
-      ? { providers: metadataGeneration.providers }
-      : {}),
-    ...(metadataGeneration?.instructions !== undefined
-      ? { instructions: metadataGeneration.instructions }
-      : {}),
-  };
-  return Object.keys(picked).length > 0 ? { metadataGeneration: picked } : {};
-}
-
 function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMutableConfigPatch {
   return {
     ...pickRelayPatch(patch.relay),
@@ -416,7 +402,9 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
       : {}),
     ...(patch.providers !== undefined ? { providers: patch.providers } : {}),
     ...(patch.removeProviders !== undefined ? { removeProviders: patch.removeProviders } : {}),
-    ...pickMetadataGenerationPatch(patch.metadataGeneration),
+    ...(patch.metadataGeneration !== undefined
+      ? { metadataGeneration: patch.metadataGeneration }
+      : {}),
     ...(patch.promptSuggestions?.enabled !== undefined
       ? { promptSuggestions: { enabled: patch.promptSuggestions.enabled } }
       : {}),
@@ -901,6 +889,61 @@ function mergeMutablePatchIntoPersistedConfig(params: {
   } as PersistedConfig;
 }
 
+type PersistedMetadataGeneration = NonNullable<
+  NonNullable<PersistedConfig["agents"]>["metadataGeneration"]
+>;
+type MetadataGenerationPatch = NonNullable<SupportedMutableConfigPatch["metadataGeneration"]>;
+
+const METADATA_GENERATION_KINDS = [
+  "title",
+  "branchName",
+  "commitMessage",
+  "pullRequest",
+  "promptSuggestions",
+] as const;
+
+function mergeMetadataGeneration(
+  persisted: PersistedMetadataGeneration | undefined,
+  patch: MetadataGenerationPatch | undefined,
+  removeProviders: readonly string[],
+): PersistedMetadataGeneration | undefined {
+  if (!patch && removeProviders.length === 0) {
+    return persisted;
+  }
+
+  const merged: PersistedMetadataGeneration = { ...persisted };
+  if (patch?.instructions !== undefined) {
+    const instructions = patch.instructions.trim();
+    if (instructions) merged.instructions = instructions;
+    else delete merged.instructions;
+  }
+  if (patch?.providers !== undefined) {
+    merged.providers = patch.providers;
+  }
+  for (const kind of METADATA_GENERATION_KINDS) {
+    const entry = patch?.[kind];
+    if (entry?.providers !== undefined) {
+      merged[kind] = { providers: entry.providers };
+    }
+  }
+
+  if (removeProviders.length > 0) {
+    const removed = new Set(removeProviders);
+    const keep = (entry: { provider: string }): boolean => !removed.has(entry.provider);
+    if (merged.providers) {
+      merged.providers = merged.providers.filter(keep);
+    }
+    for (const kind of METADATA_GENERATION_KINDS) {
+      const entry = merged[kind];
+      if (entry?.providers) {
+        merged[kind] = { providers: entry.providers.filter(keep) };
+      }
+    }
+  }
+
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
 function mergeMutableAgentPatch(
   persistedAgents: PersistedConfig["agents"],
   patch: Omit<SupportedMutableConfigPatch, "removeProviders">,
@@ -930,13 +973,18 @@ function mergeMutableAgentPatch(
   if (providerOverrides) next["providers"] = providerOverrides;
   else delete next["providers"];
 
-  const nextMetadataGeneration = mergeMetadataGenerationPatch(
+  // A patch carries only what the writer changed: merging keeps the per-kind
+  // entries a shared-provider write never mentions.
+  const mergedMetadata = mergeMetadataGeneration(
     persistedAgents?.metadataGeneration,
     patch.metadataGeneration,
     removeProviders,
   );
-  if (nextMetadataGeneration) next["metadataGeneration"] = nextMetadataGeneration;
-  else delete next["metadataGeneration"];
+  if (mergedMetadata) {
+    next["metadataGeneration"] = mergedMetadata;
+  } else {
+    delete next["metadataGeneration"];
+  }
 
   if (patch.promptSuggestions?.enabled !== undefined) {
     next["promptSuggestions"] = { enabled: patch.promptSuggestions.enabled };
@@ -982,37 +1030,6 @@ function mergeMutableDaemonPatch(
   if (patch.appendSystemPrompt !== undefined) next.appendSystemPrompt = patch.appendSystemPrompt;
   if (patch.terminalProfiles !== undefined) next.terminalProfiles = patch.terminalProfiles;
   if (patch.agentProfiles !== undefined) next.agentProfiles = patch.agentProfiles;
-  return Object.keys(next).length > 0 ? next : undefined;
-}
-
-function mergeMetadataGenerationPatch(
-  persisted: NonNullable<PersistedConfig["agents"]>["metadataGeneration"],
-  patch: SupportedMutableConfigPatch["metadataGeneration"],
-  removeProviders: readonly string[],
-): NonNullable<PersistedConfig["agents"]>["metadataGeneration"] {
-  if (patch === undefined && removeProviders.length === 0) {
-    return persisted;
-  }
-
-  const next: NonNullable<NonNullable<PersistedConfig["agents"]>["metadataGeneration"]> = {
-    ...persisted,
-  };
-  if (patch?.providers !== undefined) {
-    next.providers = patch.providers;
-  } else if (removeProviders.length > 0 && persisted?.providers) {
-    const removed = new Set(removeProviders);
-    next.providers = persisted.providers.filter((entry) => !removed.has(entry.provider));
-  }
-
-  if (patch?.instructions !== undefined) {
-    const trimmed = patch.instructions.trim();
-    if (trimmed.length > 0) {
-      next.instructions = trimmed;
-    } else {
-      delete next.instructions;
-    }
-  }
-
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
