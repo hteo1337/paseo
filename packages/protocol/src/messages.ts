@@ -223,6 +223,8 @@ const MutableMetadataGenerationConfigSchema = z
   })
   .passthrough();
 
+// Keep the shared provider list omitted when a patch names only a metadata kind.
+// Zod applies inner defaults even under partial().
 const MutableMetadataGenerationConfigPatchSchema = z
   .object({
     providers: z.array(MutableStructuredGenerationProviderSchema).optional(),
