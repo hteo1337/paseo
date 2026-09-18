@@ -2597,6 +2597,12 @@ export const ptBR: TranslationResources = {
         "Exemplo: Escreva em português. Mantenha o estilo coerente entre títulos e commits. Não use travessões.",
       docs: "Documentação",
       saveError: "Não foi possível atualizar a geração de metadados",
+      suggestionModel: "Modelo de sugestões",
+      suggestionShared: "Igual",
+      suggestionCustom: "Personalizado",
+      suggestionSharedHint: "As sugestões usam o modelo acima",
+      suggestionCustomHint:
+        "Sugestões, respostas propostas e ideias para novos chats usam este modelo",
     },
     voice: {
       offline: "Conecte-se a este host para configurar a voz.",

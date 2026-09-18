@@ -2566,6 +2566,11 @@ export const ko: TranslationResources = {
         "예: 한국어로 작성하세요. 제목과 커밋 메시지의 문체를 일관되게 유지하세요. 긴 대시(—)는 사용하지 마세요.",
       docs: "문서",
       saveError: "메타데이터 생성을 업데이트할 수 없습니다",
+      suggestionModel: "제안 모델",
+      suggestionShared: "동일",
+      suggestionCustom: "사용자 지정",
+      suggestionSharedHint: "제안에 위 모델을 사용합니다",
+      suggestionCustomHint: "제안, 답변 초안, 새 채팅 아이디어에 이 모델을 사용합니다",
     },
     voice: {
       offline: "음성을 설정하려면 이 호스트에 연결하세요.",

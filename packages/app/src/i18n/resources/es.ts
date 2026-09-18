@@ -2612,6 +2612,12 @@ export const es: TranslationResources = {
         "Ejemplo: Escribe en español. Mantén un estilo coherente entre títulos y commits. No uses rayas largas.",
       docs: "Documentación",
       saveError: "No se pudo actualizar la generación de metadatos",
+      suggestionModel: "Modelo de sugerencias",
+      suggestionShared: "Igual",
+      suggestionCustom: "Personalizado",
+      suggestionSharedHint: "Las sugerencias usan el modelo de arriba",
+      suggestionCustomHint:
+        "Las sugerencias, las respuestas propuestas y las ideas para chats nuevos usan este modelo",
     },
     voice: {
       offline: "Conéctate a este host para configurar la voz.",
