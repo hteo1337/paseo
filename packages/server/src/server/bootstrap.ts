@@ -191,7 +191,10 @@ import type {
   AgentProviderRuntimeSettingsMap,
   ProviderOverride,
 } from "./agent/provider-launch-config.js";
-import { type PersistedConfig } from "./persisted-config.js";
+import {
+  type MetadataGenerationConfig,
+  type PersistedConfig,
+} from "./persisted-config.js";
 import { releaseWorkspaceServicePortPlan } from "./workspace-service-port-registry.js";
 import { ScriptHealthMonitor } from "./script-health-monitor.js";
 import { createScriptStatusEmitter } from "./script-status-projection.js";
@@ -424,14 +427,7 @@ export interface PaseoDaemonConfig {
   resumeOnStartup?: boolean;
   resumePrompt?: string;
   providerCatalogRefreshTimeoutMs?: number;
-  metadataGeneration?: {
-    providers?: Array<{
-      provider: string;
-      model?: string;
-      thinkingOptionId?: string;
-    }>;
-    instructions?: string;
-  };
+  metadataGeneration?: MetadataGenerationConfig;
   promptSuggestions?: { enabled?: boolean };
   providerOverrides?: Record<string, ProviderOverride>;
   log?: PersistedConfig["log"];
@@ -533,8 +529,10 @@ function createInitialRelayConfig(config: ResolvedDaemonSettings): MutableDaemon
 function createInitialMetadataGenerationConfig(
   config: ResolvedDaemonSettings,
 ): MutableDaemonConfig["metadataGeneration"] {
-  const instructions = config.metadataGeneration?.instructions?.trim();
+  const { instructions: rawInstructions, ...metadata } = config.metadataGeneration ?? {};
+  const instructions = rawInstructions?.trim();
   return {
+    ...metadata,
     providers: config.metadataGeneration?.providers ?? [],
     ...(instructions ? { instructions } : {}),
   };
