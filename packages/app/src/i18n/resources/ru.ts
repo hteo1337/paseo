@@ -140,6 +140,10 @@ export const ru: TranslationResources = {
       fallback: "Сообщение...",
       terminal: "Prompt",
     },
+    promptSuggestions: {
+      a11yLabel: "Предлагаемое сообщение, нажмите Tab, чтобы принять",
+      chipAccessibilityLabel: "Использовать подсказку: {{text}}",
+    },
     input: {
       accessibilityLabel: "Написать агенту...",
       terminalAccessibilityLabel: "Terminal prompt",
@@ -3358,6 +3362,11 @@ export const ru: TranslationResources = {
           hint: "Позволяет Paseo и плагинам предоставлять агентам инструменты.",
           accessibilityLabel: "Включить инструменты",
           updateFailed: "Не удалось обновить инструменты.",
+        },
+        promptSuggestions: {
+          title: "Предлагать следующие сообщения",
+          hint: "Когда агент завершает ход, предлагать, что спросить дальше",
+          accessibilityLabel: "Предлагать следующие сообщения",
         },
         systemPrompt: {
           title: "Системный промпт",

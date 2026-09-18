@@ -140,6 +140,10 @@ export const es: TranslationResources = {
       fallback: "Mensaje...",
       terminal: "Prompt",
     },
+    promptSuggestions: {
+      a11yLabel: "Sugerencia de mensaje, pulsa Tab para aceptar",
+      chipAccessibilityLabel: "Usar sugerencia: {{text}}",
+    },
     input: {
       accessibilityLabel: "Agente de mensajes...",
       terminalAccessibilityLabel: "Terminal prompt",
@@ -3366,6 +3370,11 @@ export const es: TranslationResources = {
           hint: "Permite que Paseo y los plugins proporcionen herramientas a los agentes.",
           accessibilityLabel: "Habilitar herramientas",
           updateFailed: "No se pudieron actualizar las herramientas.",
+        },
+        promptSuggestions: {
+          title: "Sugerir próximos mensajes",
+          hint: "Cuando un agente termina, sugerir qué pedir a continuación",
+          accessibilityLabel: "Sugerir próximos mensajes",
         },
         systemPrompt: {
           title: "Aviso del sistema",
