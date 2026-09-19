@@ -21,7 +21,7 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { buildSelectableProviderSelectorProviders } from "@/provider-selection/provider-selection";
 import { useHostFeature } from "@/runtime/host-features";
 import { settingsStyles } from "@/styles/settings";
-import { SuggestionModelRow } from "./suggestion-model-row";
+import { SuggestionModelSection } from "./suggestion-model-section";
 
 const METADATA_GENERATION_DOCS_URL = "https://paseo.sh/docs/metadata-generation";
 type SelectionMode = "automatic" | "preferred";
@@ -319,34 +319,36 @@ export function MetadataGenerationPage({ serverId }: { serverId: string }) {
   }
 
   return (
-    <SettingsSection
-      title={t("settings.metadataGeneration.title")}
-      info={t("settings.metadataGeneration.description")}
-      link={docsLink}
-      testID="metadata-generation-settings"
-    >
-      <SettingsCard>
-        <MetadataModelSelectionRows
-          serverId={serverId}
-          configuredProviders={config.metadataGeneration.providers}
-          patchConfig={patchConfig}
-        />
-        {supportsInstructions ? (
-          <MetadataInstructionsRow
-            key={serverId}
-            savedInstructions={config.metadataGeneration.instructions ?? ""}
+    <>
+      <SettingsSection
+        title={t("settings.metadataGeneration.title")}
+        info={t("settings.metadataGeneration.description")}
+        link={docsLink}
+        testID="metadata-generation-settings"
+      >
+        <SettingsCard>
+          <MetadataModelSelectionRows
+            serverId={serverId}
+            configuredProviders={config.metadataGeneration.providers}
             patchConfig={patchConfig}
           />
-        ) : null}
-        <SuggestionModelRow
-          serverId={serverId}
-          metadataGeneration={config.metadataGeneration}
-          patchConfig={patchConfig}
-          providers={providers}
-          snapshot={snapshot}
-        />
-      </SettingsCard>
-    </SettingsSection>
+          {supportsInstructions ? (
+            <MetadataInstructionsRow
+              key={serverId}
+              savedInstructions={config.metadataGeneration.instructions ?? ""}
+              patchConfig={patchConfig}
+            />
+          ) : null}
+        </SettingsCard>
+      </SettingsSection>
+      <SuggestionModelSection
+        serverId={serverId}
+        metadataGeneration={config.metadataGeneration}
+        patchConfig={patchConfig}
+        providers={providers}
+        snapshot={snapshot}
+      />
+    </>
   );
 }
 

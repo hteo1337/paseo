@@ -2580,10 +2580,10 @@ export const ja: TranslationResources = {
         "例：日本語で書く。タイトルとコミットメッセージの表現を統一する。全角ダッシュを使わない。",
       docs: "ドキュメント",
       saveError: "メタデータ生成を更新できません",
-      suggestionModel: "提案モデル",
+      suggestionSection: "メッセージの提案",
       suggestionShared: "同じ",
       suggestionCustom: "カスタム",
-      suggestionSharedHint: "提案には上のモデルを使用します",
+      suggestionSharedHint: "提案にはメタデータ生成のモデルを使用します",
       suggestionCustomHint: "提案、回答の下書き、新しいチャットの案にこのモデルを使用します",
     },
     voice: {
