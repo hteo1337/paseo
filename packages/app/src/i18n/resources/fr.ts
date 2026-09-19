@@ -2778,10 +2778,10 @@ export const fr: TranslationResources = {
         "Exemple : Écrire en français. Garder une formulation cohérente entre les titres et les commits. Ne pas utiliser de tirets cadratins.",
       docs: "Documentation",
       saveError: "Impossible de mettre à jour la génération de métadonnées",
-      suggestionModel: "Modèle de suggestions",
+      suggestionSection: "Suggestions de messages",
       suggestionShared: "Identique",
       suggestionCustom: "Personnalisé",
-      suggestionSharedHint: "Les suggestions utilisent le modèle ci-dessus",
+      suggestionSharedHint: "Les suggestions utilisent le modèle de génération de métadonnées",
       suggestionCustomHint:
         "Les suggestions, les réponses proposées et les idées de nouveau chat utilisent ce modèle",
     },

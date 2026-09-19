@@ -2755,10 +2755,10 @@ export const ar: TranslationResources = {
         "مثال: اكتب باللغة العربية. حافظ على أسلوب متسق بين العناوين ورسائل الالتزام. لا تستخدم الشرطات الطويلة.",
       docs: "الوثائق",
       saveError: "تعذر تحديث إنشاء البيانات الوصفية",
-      suggestionModel: "نموذج الاقتراحات",
+      suggestionSection: "اقتراحات الرسائل",
       suggestionShared: "نفسه",
       suggestionCustom: "مخصص",
-      suggestionSharedHint: "تستخدم الاقتراحات النموذج أعلاه",
+      suggestionSharedHint: "تستخدم الاقتراحات نموذج إنشاء البيانات الوصفية",
       suggestionCustomHint:
         "تستخدم الاقتراحات والإجابات المقترحة وأفكار المحادثة الجديدة هذا النموذج",
     },

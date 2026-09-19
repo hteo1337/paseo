@@ -2764,10 +2764,10 @@ export const ru: TranslationResources = {
         "Пример: Пиши на русском языке. Сохраняй единый стиль в названиях и коммитах. Не используй длинное тире.",
       docs: "Документация",
       saveError: "Не удалось обновить настройки генерации метаданных",
-      suggestionModel: "Модель подсказок",
+      suggestionSection: "Подсказки сообщений",
       suggestionShared: "Та же",
       suggestionCustom: "Своя",
-      suggestionSharedHint: "Подсказки используют модель выше",
+      suggestionSharedHint: "Подсказки используют модель генерации метаданных",
       suggestionCustomHint:
         "Подсказки, черновики ответов и идеи для нового чата используют эту модель",
     },
