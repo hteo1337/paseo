@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { app, autoUpdater as electronAutoUpdater, BrowserWindow } from "electron";
@@ -393,6 +394,7 @@ const appUpdatePacing = createAppUpdatePacing({
 const appUpdateService = createAppUpdateService({
   runtime: new ElectronAppUpdateRuntime(),
   isPackaged: () => app.isPackaged,
+  isLocalBuild: () => existsSync(path.join(process.resourcesPath, "local-build.json")),
   now: () => Date.now(),
   bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
   pacing: appUpdatePacing,
