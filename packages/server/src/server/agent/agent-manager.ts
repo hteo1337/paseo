@@ -13,7 +13,7 @@ import { lastAssistantMessageText } from "./assistant-message.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
 import { applyRecordPatch } from "../record-patch.js";
-import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import type { PluginSessionOpenRequest, PluginSessionOpenedRequest } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { basename, resolve } from "node:path";
 import { stat } from "node:fs/promises";
@@ -280,6 +280,11 @@ export interface SwitchAgentProviderResult {
 }
 
 type RunCancellationCause = "reload" | "replace" | "rewind" | "stop" | "switch";
+class ProviderModelRefusal extends Error {}
+
+function policyErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 export class AgentRunCancellationError extends Error {
   constructor(agentId: string, action: RunCancellationCause) {
@@ -392,6 +397,15 @@ interface TimeoutOptions {
 
 function formatProviderList(providers: readonly string[]): string {
   return providers.length > 0 ? providers.join(", ") : "none";
+}
+
+function nullableHookValue(value: string | null | undefined): string | null {
+  return value ?? null;
+}
+
+function persistedImportModel(value: string | null | undefined): string | null {
+  const model = value?.trim();
+  return model && model !== "default" ? model : null;
 }
 
 function buildStoredAgentConfig(record: StoredAgentRecord): AgentSessionConfig {
@@ -1267,6 +1281,7 @@ export class AgentManager {
     { readonly openedAt: number }
   >();
   private readonly collectingRuntimes = new Set<string>();
+  private readonly refusedProviderSessions = new WeakSet<AgentSession>();
   private readonly activeProviderSwitches = new Map<
     string,
     Set<{ handedOff: boolean; waitPromise: Promise<void>; resolveWait: () => void }>
@@ -2179,19 +2194,37 @@ export class AgentManager {
         reason: "create",
         purpose: "interactive",
         workspaceId: options.workspaceId ?? null,
-        title: options.initialTitle ?? storedConfig.title ?? null,
+        model: storedConfig.model ?? null,
+        title: storedConfig.title ?? options.initialTitle ?? null,
         background: options.background,
         labels: options.labels ?? {},
         metadata: options.metadata ?? {},
         approveProjectResources: options.approveProjectResources === true,
         internal: storedConfig.internal === true,
       },
+        labels: options.labels ?? {},
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
     const createOptions = this.buildCreateSessionOptions(options);
     const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
     const session = await client.createSession(providerLaunchConfig, launchContext, createOptions);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
+    let openedInfo: AgentRuntimeInfo | undefined;
+    try {
+      openedInfo = await this.checkOpenedSession(session, {
+        agentId: resolvedAgentId,
+        workspaceId: options.workspaceId ?? null,
+        provider: storedConfig.provider,
+        cwd: storedConfig.cwd,
+        reason: "create",
+        purpose: "interactive",
+        model: storedConfig.model ?? null,
+        title: storedConfig.title ?? options.initialTitle ?? null,
+      });
+    } catch (error) {
+      await this.closeUnregisteredSession(session);
+      throw error;
+    }
     const agent = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
       labels: options.labels,
@@ -2201,6 +2234,7 @@ export class AgentManager {
       owner: options.owner,
       background: options.background,
       launchEnv: options.env ? { ...options.env } : undefined,
+      initialRuntimeInfo: openedInfo,
     });
     if (!agent.internal) {
       this.pluginLifecycle?.emit("agent.create.after", {
@@ -2298,6 +2332,9 @@ export class AgentManager {
       );
     }
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
+    const workspaceId = options?.workspaceId ?? null;
+    const model = storedConfig.model ?? null;
+    const title = overrides?.title ?? record?.title ?? storedConfig.title ?? null;
     const launchContext = await this.buildLaunchContext(
       resolvedAgentId,
       client,
@@ -2308,7 +2345,8 @@ export class AgentManager {
         reason: "resume",
         purpose,
         workspaceId,
-        title: record?.title ?? mergedConfig.title ?? null,
+        model,
+        title,
         background: options?.background,
         ...agentEntityData(record ?? options),
         approveProjectResources: options?.approveProjectResources === true,
@@ -2325,7 +2363,17 @@ export class AgentManager {
     );
     if (purpose === "history") this.historySessions.add(session);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
-    const registered = await this.registerSession(session, storedConfig, resolvedAgentId, {
+    const openedInfo = await this.checkOpenedResumeSession(session, record, {
+      agentId: resolvedAgentId,
+      workspaceId,
+      provider: storedConfig.provider,
+      cwd: storedConfig.cwd,
+      reason: "resume",
+      purpose,
+      model,
+      title,
+    });
+    return this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
       ...options,
       // The caller read its metadata and attention before this turn in the lane; a setMetadata
@@ -2346,6 +2394,7 @@ export class AgentManager {
           : handle,
       restoring: true,
       importMissingHistory: true,
+      initialRuntimeInfo: openedInfo,
     });
     return await this.settleStoredRewind(registered);
   }
@@ -2402,6 +2451,8 @@ export class AgentManager {
         workspaceId: input.workspaceId,
         labels: input.labels ?? {},
         approveProjectResources: true,
+        model: null,
+        title: null,
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -2427,6 +2478,17 @@ export class AgentManager {
       const importedEntries = projectImportedTimelineEntries(input.provider, imported.timeline);
       const initialTitle = resolveImportedAgentTitle(importedConfig, importedEntries);
 
+      const openedInfo = await this.checkOpenedSession(imported.session, {
+        agentId: resolvedAgentId,
+        workspaceId: input.workspaceId,
+        provider: input.provider,
+        cwd: importedConfig.cwd,
+        reason: "import",
+        purpose: "interactive",
+        model: persistedImportModel(imported.persistedModel),
+        title: initialTitle ?? null,
+      });
+
       handedToRegistration = true;
       const agent = await this.registerSession(imported.session, importedConfig, resolvedAgentId, {
         launchedOptions,
@@ -2437,6 +2499,7 @@ export class AgentManager {
         persistence: imported.persistence,
         initialTitle,
         publishWhenReady: true,
+        initialRuntimeInfo: openedInfo,
       });
       for (const event of imported.providerSubagentEvents ?? []) {
         const update = await this.providerSubagents.apply(agent.id, event.provider, event.event);
@@ -2445,6 +2508,7 @@ export class AgentManager {
       return agent;
     } finally {
       if (!handedToRegistration) {
+        this.paseoToolPolicies.delete(resolvedAgentId);
         await this.closeUnregisteredSession(imported.session);
       }
     }
@@ -3098,6 +3162,7 @@ export class AgentManager {
     );
     const hadPreviousPaseoToolPolicy = this.paseoToolPolicies.has(agentId);
     const previousPaseoToolPolicy = this.paseoToolPolicies.get(agentId);
+    const title = await this.resolvePolicyTitle(agentId, storedConfig.title, overrides);
     const launchContext = await this.buildLaunchContext(
       agentId,
       client,
@@ -3108,7 +3173,8 @@ export class AgentManager {
         reason: "refresh",
         purpose: "interactive",
         workspaceId: existing.workspaceId,
-        title: await this.resolveInitialPersistedTitle(agentId, existing.config, null),
+        model: nullableHookValue(storedConfig.model),
+        title,
         background: existing.background,
         labels: existing.labels,
         metadata: existing.metadata,
@@ -3143,6 +3209,16 @@ export class AgentManager {
         : await client.createSession(providerLaunchConfig, launchContext);
       await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
       this.assertVoiceSpeakSupportIfRequired(session, providerLaunchConfig, launchContext, options);
+      const openedInfo = await this.checkOpenedSession(session, {
+        agentId,
+        workspaceId: existing.workspaceId ?? null,
+        provider,
+        cwd: storedConfig.cwd,
+        reason: "refresh",
+        purpose: "interactive",
+        model: storedConfig.model ?? null,
+        title,
+      });
       this.assertAcceptingAgentRegistrations();
 
       // Preserve existing labels and timeline during reload.
@@ -3163,19 +3239,13 @@ export class AgentManager {
         lastError: preservedLastError,
         attention: preservedAttention,
         restoring: true,
+        initialRuntimeInfo: openedInfo,
       });
       return settleRewind
         ? registered.then((snapshot) => this.settleRewindAfterResume(snapshot))
         : registered.then((agent) => ({ agent, rewind: "none" as const }));
     } catch (error) {
-      if (closedExisting) {
-        this.emitClosedAgent(closedExisting, { persist: false });
-      } else if (this.agents.get(agentId) === existing) {
-        existing.lifecycle = "error";
-        existing.lastError = error instanceof Error ? error.message : String(error);
-        this.raiseErrorAttention(existing);
-        this.emitState(existing);
-      }
+      await this.handleRefusedRefresh(error, closedExisting, existing, agentId);
       throw error;
     } finally {
       if (!handedToRegistration) {
@@ -3265,6 +3335,22 @@ export class AgentManager {
     return providerLaunchConfig;
   }
 
+  private async handleRefusedRefresh(
+    error: unknown,
+    closedExisting: ManagedAgentClosed | undefined,
+    existing: ManagedAgent,
+    agentId: string,
+  ): Promise<void> {
+    if (closedExisting) {
+      await this.persistRefusedRefresh(closedExisting, error);
+      this.emitClosedAgent(closedExisting, { persist: false });
+    } else if (this.agents.get(agentId) === existing) {
+      existing.lifecycle = "error";
+      existing.lastError = policyErrorMessage(error);
+      this.emitState(existing);
+    }
+  }
+
   private async closeReloadedSession(session: AgentSession, agentId: string): Promise<void> {
     let operation = this.reloadedSessionCloses.get(session);
     if (!operation) {
@@ -3286,6 +3372,11 @@ export class AgentManager {
     if (result === "timed_out") {
       throw new Error("Timed out closing previous session during refresh");
     }
+  }
+
+  private async persistRefusedRefresh(agent: ManagedAgentClosed, error: unknown): Promise<void> {
+    agent.lastError = policyErrorMessage(error);
+    await this.persistSnapshot(agent);
   }
 
   private async waitWithTimeout(options: TimeoutOptions): Promise<TimeoutResult> {
@@ -3876,8 +3967,20 @@ export class AgentManager {
       this.withLiveInteractiveSessionUnlocked(
         agentId,
         async (agent) => {
+          const title = await this.resolvePolicyTitle(agentId, agent.config.title);
           const normalizedModelId =
             typeof modelId === "string" && modelId.trim().length > 0 ? modelId : null;
+
+          await this.pluginLifecycle?.before("agent.set_model", {
+            agentId,
+            provider: agent.provider,
+            source: "client",
+            fromModel: agent.runtimeInfo?.model ?? agent.config.model ?? null,
+            toModel: normalizedModelId,
+            title,
+            cwd: agent.config.cwd,
+          });
+          this.assertSessionStillActive(agent);
 
           const selection = await agent.session.setModel?.(normalizedModelId);
           await this.drainSessionEvents(agentId);
@@ -3940,6 +4043,12 @@ export class AgentManager {
         options,
       ),
     );
+  }
+
+  private assertSessionStillActive(agent: ActiveManagedAgent): void {
+    if (this.agents.get(agent.id) !== agent || this.refusedProviderSessions.has(agent.session)) {
+      throw new Error(agent.lastError ?? `Agent ${agent.id} is no longer active`);
+    }
   }
 
   /**
@@ -4547,6 +4656,7 @@ export class AgentManager {
   ): Promise<boolean> {
     const agent = await this.findOutOfBandRecipient(agentId);
     if (!agent) return false;
+    this.assertSessionStillActive(agent);
     // Providers parse slash commands from the raw text, so a command another agent sent
     // must reach them without its sender envelope.
     const agentMessage = typeof prompt === "string" ? parseAgentMessage(prompt) : null;
@@ -4737,7 +4847,12 @@ export class AgentManager {
       await this.settleOpenRewind(agent, { judge: false });
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
       this.trackPendingSubmittedPrompt(options, effectivePrompt);
+      this.assertSessionStillActive(agent);
       const result = await agent.session.startTurn(effectivePrompt, toProviderRunOptions(options));
+      if (this.refusedProviderSessions.has(agent.session) || this.agents.get(agent.id) !== agent) {
+        await this.interruptSession(agent.session, agent.id);
+        this.assertSessionStillActive(agent);
+      }
       if (pendingRun.settled) {
         this.clearPendingSubmittedPrompt(options);
         throw new Error(`Agent ${agentId} run was canceled before its turn started`);
@@ -4934,6 +5049,7 @@ export class AgentManager {
     if (this.historySessions.has(existingAgent.session))
       return this.streamAfterHistoryLoad(agentId, prompt, options, promptStart);
     this.assertArchiveAdmission(agentId, existingAgent.workspaceId, existingAgent.cwd);
+    this.assertSessionStillActive(existingAgent);
     this.logger.trace(
       {
         agentId,
@@ -5000,6 +5116,7 @@ export class AgentManager {
       }
       const { turnId, effectivePrompt } = startedTurn;
 
+      this.assertSessionStillActive(agent);
       if (isReplacement) {
         agent.pendingReplacement = false;
       }
@@ -5271,6 +5388,7 @@ export class AgentManager {
   }
 
   private assertSteerAdmissionOwnsTurn(agent: ActiveManagedAgent, expectedTurnId: string): void {
+    this.assertSessionStillActive(agent);
     if (agent.activeTurnId !== expectedTurnId) {
       throw new AgentTurnChangedError("Active turn changed before steering could be delivered");
     }
@@ -6274,6 +6392,7 @@ export class AgentManager {
       initialTitle?: string | null;
       previousSessions?: AgentPersistenceHandle[];
       publishWhenReady?: boolean;
+      initialRuntimeInfo?: AgentRuntimeInfo;
       workspaceId?: string;
       owner?: AgentOwner;
       background?: boolean;
@@ -6281,6 +6400,7 @@ export class AgentManager {
     },
   ): Promise<ManagedAgent> {
     let registered = false;
+    let previousRecord: StoredAgentRecord | null = null;
     try {
       this.assertAcceptingAgentRegistrations();
       const config = this.withOpenedOptions({ config: openedConfig, session });
@@ -6288,6 +6408,7 @@ export class AgentManager {
       if (this.agents.has(resolvedAgentId)) {
         throw new Error(`Agent with id ${resolvedAgentId} already exists`);
       }
+      previousRecord = (await this.registry?.get(resolvedAgentId)) ?? null;
       const initialPersistedTitle = await this.resolveInitialPersistedTitle(
         resolvedAgentId,
         config,
@@ -6362,7 +6483,20 @@ export class AgentManager {
       this.assertAgentRegistrationActive(managed);
       return { ...managed };
     } catch (error) {
-      if (!registered) {
+      if (registered && error instanceof ProviderModelRefusal) {
+        const active = this.agents.get(agentId);
+        if (active) this.prepareAgentForClosure(active, error.message);
+        await this.closeUnregisteredSession(session);
+        if (previousRecord) {
+          await this.registry?.upsert({
+            ...previousRecord,
+            lastStatus: "error",
+            lastError: error.message,
+          });
+        } else {
+          await this.registry?.remove(agentId);
+        }
+      } else if (!registered) {
         await this.closeUnregisteredSession(session);
       }
       throw error;
@@ -6583,6 +6717,7 @@ export class AgentManager {
           lastError?: string;
           attention?: AttentionState;
           persistence?: AgentPersistenceHandle;
+          initialRuntimeInfo?: AgentRuntimeInfo;
           workspaceId?: string;
           owner?: AgentOwner;
           launchEnv?: Record<string, string>;
@@ -6602,7 +6737,7 @@ export class AgentManager {
       config,
       // What the session opened with. Provider defaults edited later reach it when it next opens.
       effectiveOptions,
-      runtimeInfo: undefined,
+      runtimeInfo: options?.initialRuntimeInfo,
       lifecycle: "initializing",
       createdAt: options?.createdAt ?? now,
       updatedAt: options?.updatedAt ?? now,
@@ -6724,7 +6859,7 @@ export class AgentManager {
       return;
     }
     const pendingRun = this.runs.getPendingRun(agentId);
-    if (pendingRun?.start.status === "pending") {
+    if (pendingRun?.start.status === "pending" && event.type !== "model_changed") {
       pendingRun.stagedEvents.push(event);
       return;
     }
@@ -6949,27 +7084,105 @@ export class AgentManager {
     agent: ActiveManagedAgent,
     options?: { emit?: boolean },
   ): Promise<void> {
+    let newInfo: AgentRuntimeInfo;
     try {
-      const newInfo = await agent.session.getRuntimeInfo();
-      const changed =
-        newInfo.model !== agent.runtimeInfo?.model ||
-        newInfo.thinkingOptionId !== agent.runtimeInfo?.thinkingOptionId ||
-        newInfo.sessionId !== agent.runtimeInfo?.sessionId ||
-        newInfo.modeId !== agent.runtimeInfo?.modeId;
-      agent.runtimeInfo = newInfo;
-      if (!agent.persistence && newInfo.sessionId) {
-        agent.persistence = normalizePersistenceForConfig(
-          { provider: agent.provider, sessionId: newInfo.sessionId },
-          agent.config,
-        );
-      }
-      // Emit state if runtimeInfo changed so clients get the updated model
-      if (changed && options?.emit !== false) {
-        this.emitState(agent);
-      }
+      newInfo = await agent.session.getRuntimeInfo();
     } catch {
-      // Keep existing runtimeInfo if refresh fails.
+      return;
     }
+    await this.adoptProviderRuntimeInfo(agent, newInfo, options);
+  }
+
+  private async adoptProviderRuntimeInfo(
+    agent: ActiveManagedAgent,
+    newInfo: AgentRuntimeInfo,
+    options?: { emit?: boolean },
+  ): Promise<void> {
+    if (newInfo.model == null) {
+      newInfo = {
+        ...newInfo,
+        model: agent.runtimeInfo?.model ?? agent.config.model ?? null,
+      };
+    }
+    if (!(await this.checkProviderModelChange(agent, newInfo.model))) return;
+    if (this.agents.get(agent.id) !== agent) return;
+    const changed =
+      newInfo.model !== agent.runtimeInfo?.model ||
+      newInfo.thinkingOptionId !== agent.runtimeInfo?.thinkingOptionId ||
+      newInfo.sessionId !== agent.runtimeInfo?.sessionId ||
+      newInfo.modeId !== agent.runtimeInfo?.modeId;
+    agent.runtimeInfo = newInfo;
+    if (!agent.persistence && newInfo.sessionId) {
+      agent.persistence = attachPersistenceCwd(
+        { provider: agent.provider, sessionId: newInfo.sessionId },
+        agent.cwd,
+      );
+    }
+    if (changed && options?.emit !== false) this.emitState(agent);
+  }
+
+  private async checkProviderModelChange(
+    agent: ActiveManagedAgent,
+    toModel: string | null | undefined,
+  ): Promise<boolean> {
+    if (toModel == null) return true;
+    const fromModel = agent.runtimeInfo?.model ?? agent.config.model ?? null;
+    if (toModel !== fromModel && this.pluginLifecycle) {
+      try {
+        await this.pluginLifecycle.before("agent.set_model", {
+          agentId: agent.id,
+          provider: agent.provider,
+          source: "provider",
+          fromModel,
+          toModel,
+          title: await this.resolvePolicyTitle(agent.id, agent.config.title),
+          cwd: agent.config.cwd,
+        });
+      } catch (error) {
+        const refusal = new ProviderModelRefusal(policyErrorMessage(error));
+        if (agent.lifecycle === "initializing") throw refusal;
+        await this.stopRefusedProviderModel(agent, refusal);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private async stopRefusedProviderModel(
+    agent: ActiveManagedAgent,
+    refusal: ProviderModelRefusal,
+  ): Promise<void> {
+    if (this.agents.get(agent.id) !== agent) return;
+    this.refusedProviderSessions.add(agent.session);
+    this.runs.cancelWaiters(agent, (turnId) => ({
+      type: "turn_canceled",
+      provider: agent.provider,
+      turnId,
+      reason: refusal.message,
+    }));
+    this.runs.clearAgentRun(agent.id);
+    agent.activeForegroundTurnId = null;
+    agent.pendingReplacement = false;
+    agent.lifecycle = "error";
+    agent.lastError = refusal.message;
+    this.emitState(agent, { persist: false });
+    await this.interruptSession(agent.session, agent.id);
+    try {
+      await agent.session.close();
+    } catch (error) {
+      this.logger.error({ err: error, agentId: agent.id }, "Failed to close refused agent");
+      if (this.agents.get(agent.id) === agent) await this.persistSnapshot(agent);
+      return;
+    }
+    if (this.agents.get(agent.id) !== agent) return;
+    this.cancelRunningProviderSubagents(agent.id);
+    const closed = this.prepareAgentForClosure(agent, refusal.message);
+    try {
+      await this.persistSnapshot(closed);
+    } catch (error) {
+      this.logger.error({ err: error, agentId: agent.id }, "Failed to persist refused agent");
+    }
+    this.emitClosedAgent(closed, { persist: false });
   }
 
   private notifyForegroundTurnWaiters(agentId: string, event: AgentStreamEvent): void {
@@ -7001,6 +7214,7 @@ export class AgentManager {
     event: AgentStreamEvent,
     options?: HandleStreamEventOptions,
   ): Promise<boolean> {
+    if (this.refusedProviderSessions.has(agent.session)) return false;
     event = limitAgentStreamEventContent(event);
     const identified = attachManagedTurnIdentity(agent, event, options?.fromHistory === true);
     event = identified.event;
@@ -7049,6 +7263,7 @@ export class AgentManager {
       terminalDisposition,
       flags,
     });
+    if (this.refusedProviderSessions.has(agent.session)) return false;
 
     if (!options?.fromHistory) {
       if (isTurnTerminalEvent(event)) {
@@ -7212,17 +7427,8 @@ export class AgentManager {
         this.emitState(agent);
         return undefined;
       case "model_changed":
-        agent.runtimeInfo = event.runtimeInfo;
-        if (!agent.persistence && event.runtimeInfo.sessionId) {
-          agent.persistence = normalizePersistenceForConfig(
-            { provider: agent.provider, sessionId: event.runtimeInfo.sessionId },
-            agent.config,
-          );
-        }
-        this.applyObservedMode(agent, event.runtimeInfo.modeId ?? agent.currentModeId);
         flags.shouldDispatchEvent = false;
-        this.emitState(agent);
-        return undefined;
+        return this.onProviderModelChanged(agent, event.runtimeInfo);
       case "thinking_option_changed":
         this.onStreamThinkingOptionChanged({ agent, event, flags });
         return undefined;
@@ -7270,6 +7476,16 @@ export class AgentManager {
       default:
         return undefined;
     }
+  }
+
+  private async onProviderModelChanged(
+    agent: ActiveManagedAgent,
+    info: AgentRuntimeInfo,
+  ): Promise<void> {
+    await this.adoptProviderRuntimeInfo(agent, info, { emit: false });
+    if (this.agents.get(agent.id) !== agent) return;
+    this.applyObservedMode(agent, info.modeId ?? agent.currentModeId);
+    this.emitState(agent);
   }
 
   private onStreamThreadStarted(agent: ActiveManagedAgent): void {
@@ -8263,6 +8479,56 @@ export class AgentManager {
       : next;
   }
 
+  private async resolvePolicyTitle(
+    agentId: string,
+    configTitle: string | null | undefined,
+    override?: Partial<AgentSessionConfig>,
+  ): Promise<string | null> {
+    const record = await this.registry?.get(agentId);
+    return override?.title ?? record?.title ?? configTitle ?? null;
+  }
+
+  private async checkOpenedSession(
+    session: AgentSession,
+    request: Omit<PluginSessionOpenedRequest, "requestedModel">,
+  ): Promise<AgentRuntimeInfo | undefined> {
+    if (!this.pluginLifecycle) return undefined;
+    let model: string | null = null;
+    let info: AgentRuntimeInfo | undefined;
+    try {
+      info = await session.getRuntimeInfo();
+      model = info.model ?? null;
+    } catch {
+      // An unavailable runtime model is unknown to policy.
+    }
+    await this.pluginLifecycle.before("agent.session_opened", {
+      ...request,
+      requestedModel: request.model,
+      model,
+    });
+    return info;
+  }
+
+  private async checkOpenedResumeSession(
+    session: AgentSession,
+    record: StoredAgentRecord | null,
+    request: Omit<PluginSessionOpenedRequest, "requestedModel">,
+  ): Promise<AgentRuntimeInfo | undefined> {
+    try {
+      return await this.checkOpenedSession(session, request);
+    } catch (error) {
+      await this.closeUnregisteredSession(session);
+      if (record) {
+        await this.registry?.upsert({
+          ...record,
+          lastStatus: "error",
+          lastError: policyErrorMessage(error),
+        });
+      }
+      throw error;
+    }
+  }
+
   private async buildLaunchContext(
     agentId: string,
     client: AgentClient,
@@ -8273,7 +8539,8 @@ export class AgentManager {
       reason: PluginSessionOpenRequest["reason"];
       purpose: PluginSessionOpenRequest["purpose"];
       workspaceId?: string | null;
-      title?: string | null;
+      model: string | null;
+      title: string | null;
       background?: boolean;
       labels?: Record<string, string>;
       metadata?: AgentMetadata;
@@ -8293,6 +8560,8 @@ export class AgentManager {
         workspaceId: opening?.workspaceId ?? null,
         reason: opening?.reason ?? "resume",
         purpose: opening?.purpose ?? "interactive",
+        model: opening?.model ?? null,
+        title: opening?.title ?? null,
         env: { ...env },
         title: opening?.title ?? null,
         background: opening?.background === true,
