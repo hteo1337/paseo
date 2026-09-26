@@ -636,6 +636,7 @@ export interface ImportedTimelineEntry {
 export interface ImportedProviderSession {
   session: AgentSession;
   config: AgentSessionConfig;
+  persistedModel?: string | null;
   persistence: AgentPersistenceHandle;
   timeline: ImportedTimelineEntry[];
   sessionMetrics?: AgentMetric[];
