@@ -23,6 +23,7 @@ import {
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 import { CreationService } from "./creation/index.js";
 import { MessageReceipts } from "./message-receipts/index.js";
+import type { KeeperControl } from "./keeper/keeper-control.js";
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
 import { join } from "path";
@@ -203,6 +204,7 @@ interface WebSocketServerConfig {
   daemonStatusRpc?: boolean;
   relayConfig?: boolean;
   startPaused?: boolean;
+  keeperControl?: KeeperControl | null;
 }
 
 type WebSocketRuntimeMetrics = SessionRuntimeMetrics & CheckoutDiffMetrics;
@@ -615,6 +617,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly agentStorage: AgentStorage;
   private readonly messageReceipts: MessageReceipts;
   readonly agentMessages: AgentMessageDelivery;
+  private readonly keeperControl: KeeperControl | null;
   private readonly creationService: CreationService;
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
@@ -704,6 +707,7 @@ export class VoiceAssistantWebSocketServer {
     }
   }
 
+  // eslint-disable-next-line complexity
   constructor(
     server: HTTPServer,
     logger: pino.Logger,
@@ -820,6 +824,7 @@ export class VoiceAssistantWebSocketServer {
         ),
     });
     this.messageReceipts = new MessageReceipts(join(paseoHome, "agent-requests"));
+    this.keeperControl = wsConfig.keeperControl ?? null;
     this.creationService = new CreationService(
       join(paseoHome, "creations"),
       this.logger.child({ module: "creation" }),
@@ -1779,6 +1784,7 @@ export class VoiceAssistantWebSocketServer {
       requestPromptSuggestions: this.promptSuggestionRequester ?? undefined,
       messageReceipts: this.messageReceipts,
       agentMessages: this.agentMessages,
+      keeperControl: this.keeperControl,
       creationService: this.creationService,
       projectRegistry: this.projectRegistry,
       workspaceRegistry: this.workspaceRegistry,
@@ -2139,6 +2145,7 @@ export class VoiceAssistantWebSocketServer {
         diffSubscription: true,
         binaryChunkingV1: true,
         agentRequestReceipts: true,
+        ...(this.keeperControl?.enabled ? { keeperControl: true } : {}),
         workspaceRequestReceipts: true,
         creationLifecycle: true,
         hubAgentRpc: true,

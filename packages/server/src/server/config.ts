@@ -544,6 +544,7 @@ function resolveProfileLists(persisted: ReturnType<typeof loadPersistedConfig>) 
   };
 }
 
+// eslint-disable-next-line complexity
 function resolveStaticLoadConfigSettings(
   env: NodeJS.ProcessEnv,
   cli: CliConfigOverrides | undefined,
@@ -555,6 +556,7 @@ function resolveStaticLoadConfigSettings(
       cli?.mcpInjectIntoAgents ?? persisted.daemon?.mcp?.injectIntoAgents ?? false,
     usageEnabled: resolveUsageEnabled(persisted),
     browserToolsEnabled: resolveBrowserToolsEnabled(persisted),
+    keeperControlEnabled: persisted.daemon?.keeperControl?.enabled ?? false,
     autoArchiveAfterMerge: persisted.daemon?.autoArchiveAfterMerge ?? false,
     appendSystemPrompt: resolveAppendSystemPrompt(persisted),
     ...resolveProfileLists(persisted),
@@ -580,6 +582,7 @@ export type ResolvedDaemonSettings = Pick<
   | "corsAllowedOrigins"
   | "hostnames"
   | "trustedProxies"
+  | "keeperControlEnabled"
   | "mcpEnabled"
   | "mcpInjectIntoAgents"
   | "usageEnabled"
