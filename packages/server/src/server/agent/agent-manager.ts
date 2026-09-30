@@ -599,6 +599,8 @@ function describeAgentCreation(options: CreateAgentOptions): PluginAgentCreation
 }
 
 export interface AgentManagerOptions {
+  /** Counts pending-permission changes per agent; only the keeper control API reads them. */
+  trackPermissions?: boolean;
   pluginLifecycle?: PluginLifecycle;
   /** An internal workspace makes every agent created inside it internal. */
   clients?: ProviderClientMap;
@@ -1397,6 +1399,7 @@ export class AgentManager {
   private onWorkspaceStateMayHaveChanged?: (params: { cwd: string }) => void;
   private logger: Logger;
   private readonly rescueTimeouts: Required<AgentManagerRescueTimeouts>;
+  private readonly trackPermissions: boolean;
   private readonly beforeSteerUnavailableFallback?: AgentManagerOptions["beforeSteerUnavailableFallback"];
   private readonly resolveWorkspaceProjectResourceApproval:
     | AgentManagerOptions["resolveWorkspaceProjectResourceApproval"]
@@ -1413,6 +1416,7 @@ export class AgentManager {
     this.timeline = options.timeline ?? new AgentTimeline();
     this.providerSubagents = new ProviderSubagentStore(this.timeline);
     this.idFactory = options.idFactory ?? (() => randomUUID());
+    this.trackPermissions = options.trackPermissions === true;
     this.registry = options?.registry;
     this.onAgentAttention = options?.onAgentAttention;
     this.onWorkspaceStateMayHaveChanged = options?.onWorkspaceStateMayHaveChanged;
@@ -5590,6 +5594,18 @@ export class AgentManager {
     guard: AgentAdmissionGuard,
     commit: (context: AgentAdmissionContext) => Promise<T>,
   ): Promise<AgentAdmissionResult<T>> {
+    // The lifecycle lane is held too, so reload, archive and detach cannot tear the session down
+    // between the comparison and the send.
+    return this.runLifecycleMutation(agentId, () =>
+      this.admitGuardedInLane(agentId, guard, commit),
+    );
+  }
+
+  private async admitGuardedInLane<T>(
+    agentId: string,
+    guard: AgentAdmissionGuard,
+    commit: (context: AgentAdmissionContext) => Promise<T>,
+  ): Promise<AgentAdmissionResult<T>> {
     return this.runForegroundMutation(agentId, async () => {
       const check = async (): Promise<AgentAdmissionRejection | AgentAdmissionContext> => {
         await this.drainSessionEvents(agentId);
@@ -7153,10 +7169,7 @@ export class AgentManager {
       updatedAt: options?.updatedAt ?? now,
       availableModes: [],
       currentModeId: null,
-      pendingPermissions: new TrackedPermissionMap(
-        this.permissionLedgerFor(resolvedAgentId),
-        sessionIncarnation,
-      ),
+      pendingPermissions: this.createPendingPermissions(resolvedAgentId, sessionIncarnation),
       bufferedPermissionResolutions: new Map(),
       inFlightPermissionResponses: new Set(),
       pendingReplacement: false,
@@ -7179,6 +7192,15 @@ export class AgentManager {
       background: params.background,
       ...agentEntityData(options),
     } as ActiveManagedAgent;
+  }
+
+  private createPendingPermissions(
+    agentId: string,
+    sessionIncarnation: string,
+  ): Map<string, AgentPermissionRequest> {
+    return this.trackPermissions
+      ? new TrackedPermissionMap(this.permissionLedgerFor(agentId), sessionIncarnation)
+      : new Map();
   }
 
   private async prepareAgentForClosure(
