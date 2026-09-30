@@ -2118,7 +2118,7 @@ export async function createPaseoDaemon(
     await wsServer?.agentMessages.close();
     agentManager.prepareForShutdown();
     await restartRecovery.captureRunningAgents();
-    await closeAllAgents(logger, agentManager);
+    const unclosed = await closeAllAgents(logger, agentManager);
     await withTimeout({
       promise: pluginRuntime.drainEvents(),
       timeoutMs: AGENT_CLOSE_TIMEOUT_MS,
@@ -2133,6 +2133,7 @@ export async function createPaseoDaemon(
       shutdownFlushTimedOut = true;
       logger.warn({ err: error }, "Agent shutdown tasks did not finish before provider shutdown");
     });
+    keeperControl?.noteUnclosed(unclosed);
     await keeperControl?.close();
     detachAgentStoragePersistence();
     await agentStorage.flush().catch(() => undefined);
@@ -2213,8 +2214,9 @@ export async function createPaseoDaemon(
  */
 const AGENT_CLOSE_TIMEOUT_MS = 5_000;
 
-async function closeAllAgents(logger: Logger, agentManager: AgentManager): Promise<void> {
+async function closeAllAgents(logger: Logger, agentManager: AgentManager): Promise<string[]> {
   const agents = agentManager.listAgents({ includeInternal: true });
+  const unclosed: string[] = [];
   await Promise.all(
     agents.map(async (agent) => {
       try {
@@ -2224,10 +2226,12 @@ async function closeAllAgents(logger: Logger, agentManager: AgentManager): Promi
           label: `close agent ${agent.id}`,
         });
       } catch (err) {
+        unclosed.push(agent.id);
         logger.error({ err, agentId: agent.id }, "Failed to close agent");
       }
     }),
   );
+  return unclosed;
 }
 
 export function connectIdleRuntimeCleanupConfig(
