@@ -12,6 +12,7 @@ import {
 import React, { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { createPluginClientStateSource } from "./client-state/source";
 import { pluginComposersSource } from "./composer-items/source";
+import type { PluginRpcInvocationScope } from "@getpaseo/protocol/messages";
 import type { InstalledPlugin } from "./types";
 import { pluginWorkspaceLayoutSource } from "./workspace-layout";
 
@@ -61,20 +62,26 @@ export function PluginInstallationProvider({
   plugin,
   state: surfaceState,
   children,
+  scope,
 }: {
   plugin: InstalledPlugin;
   state?: PluginClientStateSource;
   children: ReactNode;
+  scope?: PluginRpcInvocationScope;
 }) {
   const state = useMemo(
     () => surfaceState ?? createPluginClientStateSource(plugin.serverId),
     [plugin.serverId, surfaceState],
   );
+  const invoke = React.useCallback(
+    (method: string, input: unknown) => plugin.invoke(method, input, scope),
+    [plugin, scope],
+  );
   return (
     <PluginInstallationServerIdContext.Provider value={plugin.serverId}>
       <QueryClientProvider client={plugin.queryClient}>
         <PaseoApiProvider paseo={getPluginClientApi(plugin).paseo}>
-          <PluginRpcProvider invoke={plugin.invoke} subscribe={plugin.subscribe}>
+          <PluginRpcProvider invoke={invoke} subscribe={plugin.subscribe}>
             <PluginTranslationProvider runtime={plugin.i18n}>
               <PluginHandleSources plugin={plugin}>
                 <PluginClientStateProvider source={state}>{children}</PluginClientStateProvider>
