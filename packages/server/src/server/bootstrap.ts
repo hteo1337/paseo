@@ -1201,7 +1201,9 @@ async function assemblePaseoDaemon({
     firstAgentContext?: FirstAgentContext,
     context?: { background?: boolean; callerWorkspaceId?: string },
   ): Promise<string> => {
-    const workspace = await workspaceProvisioning.createWorkspaceForDirectory(
+    // Reuse the active workspace for this directory; minting a row per create
+    // left hundreds of duplicate workspaces sharing one cwd.
+    const workspace = await workspaceProvisioning.findOrCreateWorkspaceForDirectory(
       cwd,
       resolveFirstAgentPromptTitle(firstAgentContext),
       undefined,
@@ -1492,7 +1494,7 @@ async function assemblePaseoDaemon({
     cwd: string;
     firstAgentContext: FirstAgentContext;
   }) => {
-    const workspace = await workspaceProvisioning.createWorkspaceForDirectory(
+    const workspace = await workspaceProvisioning.findOrCreateWorkspaceForDirectory(
       input.cwd,
       resolveFirstAgentPromptTitle(input.firstAgentContext),
       undefined,
