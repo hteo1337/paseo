@@ -28,6 +28,7 @@ import {
   type ConnectedClientRecord,
 } from "./connected-clients.js";
 import type { TunnelManager } from "./tunnels/index.js";
+import { bindOwnerUnixOrigin } from "./owner-unix-origin.js";
 import { stat } from "node:fs/promises";
 import {
   createWorkspaceBaseBranchService,
@@ -1075,6 +1076,22 @@ export class VoiceAssistantWebSocketServer {
       void this.attachAuthenticatedSocket(socket, request, password);
     });
     return wss;
+  }
+
+  public attachOwnerUnixUpgrade(
+    request: IncomingMessage,
+    socket: import("node:stream").Duplex,
+    head: Buffer,
+  ): void {
+    this.wss.handleUpgrade(request, socket, head, (ws) => {
+      try {
+        bindOwnerUnixOrigin(ws, request.socket, this.serverId);
+      } catch {
+        ws.close(1008, "Owner Unix peer denied");
+        return;
+      }
+      void this.attachAuthenticatedSocket(ws, request, this.passwordHash);
+    });
   }
 
   private startRuntimeMetricsInterval(): void {
