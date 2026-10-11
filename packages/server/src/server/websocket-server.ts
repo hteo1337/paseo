@@ -2318,6 +2318,7 @@ export class VoiceAssistantWebSocketServer {
         daemonToolsConfig: true,
         providerInstallation: true,
         projectGroups: true,
+        guardedProjectRemove: true,
         ownedSubscriptions: true,
         providerOptionControls: true,
         entityMetadata: true,
