@@ -24,6 +24,7 @@ export async function requestWorkspaceDraftAgent(
   const imagePayload = await prepareImageAttachmentsForSend({ client, images: request.images });
   const mergedAttachments = [...(request.attachments ?? []), ...(imagePayload.attachments ?? [])];
   return await client.createAgent({
+    labels: { direct: "operator" },
     config: request.config,
     workspaceId: request.workspaceId,
     clientMessageId: request.clientMessageId,

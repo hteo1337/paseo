@@ -193,6 +193,7 @@ async function submitDraftCreateRequest(input: {
   const imagePayload = await prepareImageAttachmentsForSend({ client, images });
   const mergedAttachments = [...attachmentsArray, ...(imagePayload.attachments ?? [])];
   const request = {
+    labels: { direct: "operator" },
     config,
     workspaceId,
     initialPrompt: text,
