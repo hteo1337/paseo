@@ -5330,6 +5330,7 @@ export class Session {
         },
         {
           kind: "session",
+          callerAgentId: msg.callerAgentId,
           onAgentReady: async (agent) => {
             createdAgentId = agent.id;
             await onAgentReady?.(await this.buildAgentPayload(agent));
