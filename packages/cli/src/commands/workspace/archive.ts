@@ -26,6 +26,7 @@ export async function runArchiveCommand(
   options: {
     host?: string;
     force?: boolean;
+    ifNoLiveAgents?: boolean;
     daemonTarget: import("../../utils/daemon-target.js").DaemonTarget;
   },
   _command: Command,
@@ -39,7 +40,10 @@ export async function runArchiveCommand(
     } satisfies CommandError;
   });
   try {
-    const payload = await client.archiveWorkspace(workspaceId, undefined, { force: options.force });
+    const payload = await client.archiveWorkspace(workspaceId, undefined, {
+      force: options.force,
+      ifNoLiveAgents: options.ifNoLiveAgents,
+    });
     if (payload.error) {
       throw new Error(payload.error);
     }
