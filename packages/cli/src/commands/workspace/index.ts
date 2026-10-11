@@ -63,7 +63,11 @@ export function createWorkspaceCommand(): Command {
       .command("archive")
       .description("Archive a workspace and keep any worktree with uncommitted changes")
       .argument("<workspace-id>", "Workspace id")
-      .option("--force", "Remove the worktree even if it has uncommitted changes"),
+      .option("--force", "Remove the worktree even if it has uncommitted changes")
+      .option(
+        "--if-no-live-agents",
+        "Refuse if agents still use the workspace; retain its directory",
+      ),
   ).action(withOutput(runArchiveCommand));
 
   return workspace;
