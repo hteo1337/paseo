@@ -15,6 +15,7 @@ import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/inde
 import { applyRecordPatch } from "../record-patch.js";
 import type {
   PluginSessionOpenRequest,
+  PluginAgentCreation,
   PluginSessionOpenedRequest,
   PluginTurnStartRequest,
 } from "@getpaseo/plugin/server";
@@ -569,6 +570,8 @@ type ProviderClientMap = Partial<Record<AgentProvider, AgentClient>>;
 export interface CreateAgentOptions {
   /** Runtime-only intent from an interactive user-session boundary. */
   approveProjectResources?: boolean;
+  creationSource?: PluginAgentCreation["source"];
+  callerAgentId?: string;
   labels?: Record<string, string>;
   metadata?: AgentMetadata;
   initialPrompt?: string;
@@ -580,6 +583,14 @@ export interface CreateAgentOptions {
   owner?: AgentOwner;
   /** Background agents stay out of discovery, tabs, tracks and attention. Fixed at creation. */
   background?: boolean;
+}
+
+function describeAgentCreation(options: CreateAgentOptions): PluginAgentCreation {
+  return {
+    source: options.creationSource ?? "system",
+    callerAgentId: options.callerAgentId ?? null,
+    labels: { ...options.labels },
+  };
 }
 
 export interface AgentManagerOptions {
@@ -2184,6 +2195,7 @@ export class AgentManager {
         env: options.env,
         metadata: options.metadata ?? {},
         workspaceId: options.workspaceId ?? null,
+        creation: describeAgentCreation(options),
       });
       // COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01. A plugin written
       // against the previous SDK edits `config.featureValues`.
