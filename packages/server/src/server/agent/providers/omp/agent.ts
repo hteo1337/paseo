@@ -771,6 +771,7 @@ export class OmpAgentSession implements AgentSession {
     this.emit({ type: "session_metrics_updated", provider: this.provider, metrics }),
   );
   private closed = false;
+  private closeSucceeded = false;
   private live: boolean;
   private lastProviderActivityAt = Date.now();
   private readonly extensionUiWaiters = new Set<() => void>();
@@ -1390,7 +1391,7 @@ export class OmpAgentSession implements AgentSession {
   }
 
   async close(): Promise<void> {
-    if (this.closed) {
+    if (this.closeSucceeded) {
       return;
     }
     this.closed = true;
@@ -1401,10 +1402,15 @@ export class OmpAgentSession implements AgentSession {
     this.clearBackgroundWork();
     try {
       await this.runtimeSession.close();
+      this.closeSucceeded = true;
     } finally {
       await this.hostTools?.close();
       this.clearOmpSessionState();
     }
+  }
+
+  getOwnedProcessIds(): number[] {
+    return this.runtimeSession.processId ? [this.runtimeSession.processId] : [];
   }
 
   private clearOmpSessionState(): void {
