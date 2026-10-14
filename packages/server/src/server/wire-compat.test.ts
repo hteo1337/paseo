@@ -62,6 +62,13 @@ interface SessionInternals {
 class InMemoryAgentManager {
   private readonly timeline = new AgentTimeline();
 
+  holdClientStream(): () => void {
+    return () => undefined;
+  }
+  holdGlobalClientStream(): () => void {
+    return () => undefined;
+  }
+
   constructor(rows: AgentTimelineRow[]) {
     // The timeline runs operations in call order, so every fetch observes this seed.
     void this.timeline.create(
