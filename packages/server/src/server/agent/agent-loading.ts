@@ -24,9 +24,10 @@ export type AgentLoaderManager = Pick<
   AgentManager,
   "createAgentFromRecord" | "getAgent" | "getRegisteredProviderIds" | "resumeAgentFromPersistence"
 > &
-  Partial<Pick<AgentManager, "waitForAgentClose" | "reconcilePendingProviderSwitch">>;
+  Partial<Pick<AgentManager, "waitForAgentClose" | "reconcilePendingProviderSwitch" | "beginAgentUse">>;
 
 export interface EnsureAgentLoadedDeps {
+  useOwnerId?: string;
   agentManager: AgentLoaderManager;
   agentStorage: AgentStorage;
   validProviders?: Iterable<AgentProvider>;
@@ -103,6 +104,21 @@ export async function ensureUnarchivedAgentLoaded(
 }
 
 export async function ensureAgentLoaded(
+  agentId: string,
+  deps: EnsureAgentLoadedDeps,
+): Promise<ManagedAgent> {
+  const release = deps.agentManager.beginAgentUse?.(agentId, deps.useOwnerId, {
+    // Observing a resident runtime needs a close barrier, not a fresh idle deadline.
+    touchActivity: !deps.agentManager.getAgent(agentId),
+  });
+  try {
+    return await ensureAgentLoadedInner(agentId, deps);
+  } finally {
+    release?.();
+  }
+}
+
+async function ensureAgentLoadedInner(
   agentId: string,
   deps: EnsureAgentLoadedDeps,
 ): Promise<ManagedAgent> {
