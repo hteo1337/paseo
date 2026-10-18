@@ -566,11 +566,13 @@ export function createWorkspaceProvisioningService(deps: {
    */
   async function findWorkspaceForDirectory(
     normalizedCwd: string,
+    background = false,
   ): Promise<PersistedWorkspaceRecord | null> {
     // Path-based discovery selects public work; explicit-ID recovery bypasses this selector.
     const workspaces = (await workspaceRegistry.listAll())
       .filter(
-        (workspace) => !workspace.background && areEquivalentPaths(workspace.cwd, normalizedCwd),
+        (workspace) =>
+          workspace.background === background && areEquivalentPaths(workspace.cwd, normalizedCwd),
       )
       .sort(
         (left, right) =>
@@ -589,9 +591,11 @@ export function createWorkspaceProvisioningService(deps: {
     cwd: string,
     title?: string | null,
     candidateWorkspaceId?: string,
+    context?: { background?: boolean; callerWorkspaceId?: string },
   ): Promise<PersistedWorkspaceRecord> {
     const normalizedCwd = resolve(cwd);
-    const existing = await findWorkspaceForDirectory(normalizedCwd);
+    const background = await resolveBackground(context);
+    const existing = await findWorkspaceForDirectory(normalizedCwd, background);
     if (!existing) {
       return createDirectoryWorkspace(
         normalizedCwd,
@@ -599,6 +603,8 @@ export function createWorkspaceProvisioningService(deps: {
         undefined,
         {
           workspaceId: candidateWorkspaceId,
+          background,
+          callerWorkspaceId: context?.callerWorkspaceId,
         },
         true,
       );
