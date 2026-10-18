@@ -127,6 +127,7 @@ export interface WorkspaceMutationContext {
   publish?: boolean;
   deferToken?: symbol;
   rehomeProjectId?: string;
+  requireUniqueActiveCwd?: boolean;
 }
 
 export interface WorkspaceArchiveContext {
@@ -699,20 +700,14 @@ export class FileBackedWorkspaceRegistry
       const token = context.deferToken ?? Symbol("workspace-defer");
       this.acquireDeferredPublication(record.workspaceId, token);
       try {
-        await super.upsert(record);
+        await this.persistWorkspace(record, context);
       } catch (error) {
         this.releaseDeferredPublication(record.workspaceId, token);
         throw error;
       }
       return;
     }
-    const parsed = PersistedWorkspaceRecordSchema.parse(record);
-    await this.mutateCache((records) => {
-      if (this.retiredProjectIds.has(parsed.projectId)) {
-        throw new Error(`Project is being removed: ${parsed.projectId}`);
-      }
-      records.set(parsed.workspaceId, parsed);
-    });
+    await this.persistWorkspace(record, context);
     if (record.archivedAt) {
       this.clearAllDeferredHolds(record.workspaceId);
     }
@@ -729,6 +724,34 @@ export class FileBackedWorkspaceRegistry
     } finally {
       this.resolveDeferredWaitersIfSettled(record.workspaceId);
     }
+  }
+
+  private async persistWorkspace(
+    record: PersistedWorkspaceRecord,
+    context?: WorkspaceMutationContext,
+  ): Promise<void> {
+    const parsed = PersistedWorkspaceRecordSchema.parse(record);
+    const matchesCwd = context?.requireUniqueActiveCwd
+      ? createRealpathAwarePathMatcher(parsed.cwd)
+      : null;
+    await this.mutateCache((records) => {
+      if (this.retiredProjectIds.has(parsed.projectId)) {
+        throw new Error(`Project is being removed: ${parsed.projectId}`);
+      }
+      if (
+        matchesCwd &&
+        Array.from(records.values()).some(
+          (candidate) =>
+            candidate.workspaceId !== parsed.workspaceId &&
+            !candidate.archivedAt &&
+            candidate.background === parsed.background &&
+            matchesCwd(candidate.cwd),
+        )
+      ) {
+        throw new Error("Another active workspace already owns this path; select its explicit workspaceId");
+      }
+      records.set(parsed.workspaceId, parsed);
+    });
   }
 
   async publishUpsert(
