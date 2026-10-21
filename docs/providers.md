@@ -734,3 +734,32 @@ Tests use `isProviderAvailable(provider)` to skip when the binary or credentials
 | 18.8.8 and newer  | listed, with Stop                     |
 
 The adapter reads the command list at launch and publishes `canStop: false` when `/jobs` has no `kill` subcommand. A run waiting on jobs ends with a non-terminal `agent_end` marked `awaitingAsyncWork`. From 18.8.8 until 18.21.0, OMP sends nothing after `/jobs kill` cancels the last of that work, so after a Stop the adapter reads `get_state` and completes the turn itself when nothing is left. Listing and Stop depend on OMP's extension API and the `/jobs` builtin, not on a wire contract, so recheck them when the minimum OMP version moves. `task` jobs are left out because OMP subagents already show as subagents. Pi's `createPiPaseoExtensionFile` injects its extension the same way.
+
+## Per-session Codex MCP selection
+
+Clients gate this feature once on `server_info.features.codexMcpServerEnabled`.
+Plugin callers use `paseo.agents.supportsMcpServerEnabled` before creation.
+Use `config.provider: "codex-work"` to retain that provider's configured model default,
+or `"codex-work/model-id"` to select an explicit model.
+The optional agent configuration fields are:
+
+- `mcpServerEnabled`: a record of MCP server names to booleans. Each entry overrides
+  that server in the thread configuration without copying its transport or credentials.
+  When present, final injected non-coordination servers omitted from the record are
+  disabled. Omitted inherited servers retain their normal Codex configuration.
+- `expectedCodexHome`: the canonical account directory (`realpath`) resolved during preview. The native
+  provider refuses creation or resume if its final environment resolves another home or
+  the directory is unavailable. This also catches account-routing symlink changes.
+
+These fields are retained through persistence and resume. The provider composes
+one `mcp_servers` table after injections and tool policy, preserving approval and
+sandbox settings. Disabling an injected coordination server is rejected. A disabled
+inherited coordination server remains disabled unless explicitly selected.
+
+This is an explicit override contract, not discovery of every Codex plugin or managed
+server. Callers must validate inventory and preview drift before creation. Provider
+MCP CLI overrides other than literal per-server `enabled=true|false` are rejected
+for selection launches, because aggregating them could drop tool approval policy.
+Literal enabled flags are retained unless the explicit session selection overrides them.
+CLI `-c` overrides alone are insufficient when a later thread `mcp_servers` table
+replaces their override layer. Codex 0.163 does not support CLI profiles for app-server.
