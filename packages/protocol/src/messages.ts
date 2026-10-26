@@ -4182,6 +4182,13 @@ export const ServerInfoStatusPayloadSchema = z
     // Best-effort machine kind detected by the daemon (e.g. "laptop", "mini", "cloud").
     // Loose string so unknown future kinds stay parseable across versions.
     machineKind: z.string().nullable().optional(),
+    buildIdentity: z
+      .object({
+        version: z.string().min(1),
+        seriesHash: z.string().regex(/^[0-9a-f]{16}$/),
+        sourceHead: z.string().regex(/^[0-9a-f]{40}$/),
+      })
+      .optional(),
     // Authenticated producer for host registration ownership, separate from admission authority.
     sourceId: z.string().optional(),
     // COMPAT(sessionPermissions): optional while clients support older daemons.
