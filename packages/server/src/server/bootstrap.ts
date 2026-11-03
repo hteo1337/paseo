@@ -547,7 +547,7 @@ function isListenOverridden(config: PaseoDaemonConfig): boolean {
   return config.configReload?.overrideControlledPaths.includes("daemon.listen") === true;
 }
 
-function resolvePromptSuggestionsConfig(config: PaseoDaemonConfig): { enabled: boolean } {
+function resolvePromptSuggestionsConfig(config: ResolvedDaemonSettings): { enabled: boolean } {
   return { enabled: config.promptSuggestions?.enabled ?? true };
 }
 
@@ -1278,6 +1278,7 @@ async function assemblePaseoDaemon({
       providerSnapshotManager,
       readDaemonConfig: () => ({ metadataGeneration: daemonConfigStore.get().metadataGeneration }),
       getFocusedSelection: () => undefined,
+      logger,
     }),
     emit: emitExternalSessionMessage,
     workspaceGitService,

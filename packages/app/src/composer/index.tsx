@@ -2815,7 +2815,10 @@ function ComposerContentImpl({
             ) : null}
             {isFullscreen ? null : stagedSwitchBannerNode}
             {!isFullscreen && sendErrorNode}
-            <PromptSuggestionChips suggestions={promptSuggestions.chips} onSelect={handleSuggestionSelect} />
+            <PromptSuggestionChips
+              suggestions={promptSuggestions.chips}
+              onSelect={handleSuggestionSelect}
+            />
 
             <ComposerInputCap fullscreen={isFullscreen}>
               <ComposerAutocompleteBinding
