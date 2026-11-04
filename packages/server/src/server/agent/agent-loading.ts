@@ -108,8 +108,9 @@ export async function ensureAgentLoaded(
   deps: EnsureAgentLoadedDeps,
 ): Promise<ManagedAgent> {
   const release = deps.agentManager.beginAgentUse?.(agentId, deps.useOwnerId, {
-    // Observing a resident runtime needs a close barrier, not a fresh idle deadline.
-    touchActivity: !deps.agentManager.getAgent(agentId),
+    // Observation needs a close barrier. Only actual cold initialization below
+    // refreshes activity, after the close barrier and existing-runtime lookup.
+    touchActivity: false,
   });
   try {
     return await ensureAgentLoadedInner(agentId, deps);
@@ -144,6 +145,7 @@ async function ensureAgentLoadedInner(
     return laterInflight;
   }
 
+  const releaseActivity = deps.agentManager.beginAgentUse?.(agentId, deps.useOwnerId);
   const initPromise = (async () => {
     await deps.agentManager.reconcilePendingProviderSwitch?.(agentId);
     const record = await requireLoadableRecord(agentId, deps);
@@ -185,5 +187,6 @@ async function ensureAgentLoadedInner(
     if (current === initPromise) {
       pendingAgentInitializations.delete(agentId);
     }
+    releaseActivity?.();
   }
 }
