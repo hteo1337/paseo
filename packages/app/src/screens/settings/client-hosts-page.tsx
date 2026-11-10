@@ -647,7 +647,7 @@ export function ClientHostDetailPage({
         title={host.label}
         titleTestID="client-host-detail-title"
       />
-      <HostConnectionError serverId={serverId} />
+      <HostConnectionError key={serverId} serverId={serverId} />
       <ClientHostRoutesSection host={host} isLocalHost={isLocalDaemon} onAddHost={onAddHost} />
       <HostAppearanceSection host={host} />
       <RemoveClientHostSection
