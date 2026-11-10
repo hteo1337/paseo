@@ -153,6 +153,8 @@ export interface HostRuntimeSnapshot {
   client: DaemonClient | null;
   lastError: string | null;
   authFailureReason?: "password_required" | "incorrect_password" | null;
+  authFailureConnectionId?: string | null;
+  awaitingOriginServerId?: string | null;
   lastOnlineAt: string | null;
   agentDirectoryStatus: HostRuntimeAgentDirectoryStatus;
   agentDirectoryError: string | null;
@@ -857,7 +859,7 @@ export class HostRuntimeController {
     if (passwordChanged) {
       this.probeRequestVersion += 1;
       this.authRejectedConnectionIds.clear();
-      this.updateSnapshot({ authFailureReason: null });
+      this.updateSnapshot({ authFailureReason: null, authFailureConnectionId: null });
     }
     if (passwordChanged || connectionsChanged) {
       this.resetInactiveOnlineProbeBackoff();
@@ -1021,6 +1023,17 @@ export class HostRuntimeController {
     return cycle;
   }
 
+  async reprobeOrigin(originServerId: string): Promise<void> {
+    const connections = this.host.connections.filter(
+      (connection) => connection.type === "routed" && connection.originServerId === originServerId,
+    );
+    if (connections.length === 0) return;
+    await this.probeCycleInFlight;
+    if (!this.started) return;
+    for (const connection of connections) this.connectionLastProbedAt.delete(connection.id);
+    await this.runProbeCycleNow();
+  }
+
   private async runProbeCycle(): Promise<void> {
     const requestVersion = ++this.probeRequestVersion;
     if (this.host.connections.length === 0) {
@@ -1080,6 +1093,7 @@ export class HostRuntimeController {
 
     let remaining = connectionsToProbe.length;
     let probeAuthFailure: "password_required" | "incorrect_password" | null = null;
+    let probeAuthFailureConnectionId: string | null = null;
     let activationLock: Promise<void> | null = null;
 
     // Merge each connection result into the live snapshot map so a slow probe on another
@@ -1142,6 +1156,7 @@ export class HostRuntimeController {
           this.updateSnapshot({
             ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
             authFailureReason: probeAuthFailure,
+            authFailureConnectionId: probeAuthFailureConnectionId,
           });
         }
         return;
@@ -1308,6 +1323,7 @@ export class HostRuntimeController {
               if (authFailure) {
                 this.authRejectedConnectionIds.add(connection.id);
                 probeAuthFailure = authFailure;
+                probeAuthFailureConnectionId = connection.id;
               }
               publishConnectionProbe(connection.id, {
                 status: "unavailable",
@@ -1406,6 +1422,17 @@ export class HostRuntimeController {
   }
 
   private updateSnapshot(patch: HostRuntimeSnapshotPatch): void {
+    const routed = this.host.connections.find((connection) => connection.type === "routed");
+    const status = patch.connectionStatus ?? this.snapshot.connectionStatus;
+    const probes = patch.probeByConnectionId ?? this.snapshot.probeByConnectionId;
+    const hasAvailableConnection = Array.from(probes.values()).some(
+      (probe) => probe.status === "available",
+    );
+    const awaitingOrigin = routed && status !== "online" && !hasAvailableConnection;
+    patch = {
+      ...patch,
+      awaitingOriginServerId: awaitingOrigin ? routed.originServerId : null,
+    };
     const preservedPatch: HostRuntimeSnapshotPatch = { ...patch };
     let hasChanged = this.host.serverId !== this.snapshot.serverId;
     for (const key of Object.keys(patch) as (keyof HostRuntimeSnapshotPatch)[]) {
@@ -1735,6 +1762,7 @@ export class HostRuntimeController {
         ...this.buildAgentDirectoryStatusPatch(),
         client,
         authFailureReason: null,
+        authFailureConnectionId: null,
       });
     });
   }
@@ -1758,6 +1786,7 @@ export class HostRuntimeController {
       ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
       client: null,
       authFailureReason: authFailure,
+      authFailureConnectionId: authFailure ? connection.id : null,
     });
     if (authFailure) {
       const probes = new Map(this.snapshot.probeByConnectionId);
@@ -2739,12 +2768,20 @@ export class HostRuntimeStore {
         this.lastOnlineEpochByServer.set(host.serverId, initialSnapshot.connectionEpoch);
       }
       this.connectionStatusStartedAtByServer.set(host.serverId, Date.now());
+      let wasOnline = false;
       controller.subscribe(() => {
         const snapshot = controller.getSnapshot();
+        const becameOnline = snapshot.connectionStatus === "online" && !wasOnline;
+        wasOnline = snapshot.connectionStatus === "online";
         this.syncSessionReplica(snapshot.serverId, snapshot);
         this.syncDirectoryConnection(snapshot.serverId);
         this.syncHostDiscovery(snapshot.serverId);
         this.emit(snapshot.serverId);
+        if (becameOnline) {
+          for (const target of this.controllers.values()) {
+            void target.reprobeOrigin(snapshot.serverId);
+          }
+        }
       });
       void controller
         .start(
@@ -3340,6 +3377,7 @@ export interface HostMutations {
   }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
   beginLinkPairing: () => LinkPairing;
   renameHost: (serverId: string, label: string) => Promise<void>;
+  setHostPassword: (serverId: string, password: string) => Promise<void>;
   setHostColor: (serverId: string, color: HostColor) => Promise<void>;
   setHostIcon: (serverId: string, icon: HostIcon | null) => Promise<void>;
   setHostBadgeDisplay: (serverId: string, badgeDisplay: HostBadgeDisplay) => Promise<void>;
@@ -3356,6 +3394,7 @@ export function useHostMutations(): HostMutations {
       probeAndUpsertRemoteSshConnection: (input) => store.probeAndUpsertRemoteSshConnection(input),
       beginLinkPairing: () => store.beginLinkPairing(),
       renameHost: (serverId, label) => store.renameHost(serverId, label),
+      setHostPassword: (serverId, password) => store.setHostPassword(serverId, password),
       setHostColor: (serverId, color) => store.setHostColor(serverId, color),
       setHostIcon: (serverId, icon) => store.setHostIcon(serverId, icon),
       setHostBadgeDisplay: (serverId, badgeDisplay) =>
