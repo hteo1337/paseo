@@ -2783,7 +2783,7 @@ export class AgentManager {
     const currentResumeOptions = { purpose } satisfies AgentResumeSessionOptions;
 
     const launchEnv = record?.launchEnv;
-    const workspaceId = resolveResumeWorkspaceId({ options, record });
+    const workspaceId = resolveResumeWorkspaceId({ options, record }) ?? null;
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
       mergedConfig,
       resolvedAgentId,
@@ -2797,7 +2797,6 @@ export class AgentManager {
       );
     }
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
-    const workspaceId = nullableHookValue(options?.workspaceId);
     const model = nullableHookValue(storedConfig.model);
     const title = overrides?.title ?? record?.title ?? nullableHookValue(storedConfig.title);
     const launchContext = await this.buildLaunchContext(
@@ -2851,7 +2850,7 @@ export class AgentManager {
             sessionMetrics: record.sessionMetrics,
           }
         : {}),
-      workspaceId,
+      workspaceId: workspaceId ?? undefined,
       launchEnv,
       persistence:
         purpose === "interactive" && session.persistenceUpdatedOnResume
@@ -5722,13 +5721,19 @@ export class AgentManager {
     }
   }
 
+  private requiresRuntimeCollection(agentId: string): boolean {
+    return (
+      this.collectingRuntimes.has(agentId) || (!this.agents.has(agentId) && Boolean(this.registry))
+    );
+  }
+
   streamAgent(
     agentId: string,
     prompt: AgentPromptInput,
     options?: AgentPromptSubmissionOptions,
     promptStart?: ForegroundPromptStart,
   ): AsyncGenerator<AgentStreamEvent> {
-    if (this.collectingRuntimes.has(agentId) || (!this.agents.has(agentId) && this.registry))
+    if (this.requiresRuntimeCollection(agentId))
       return this.streamAfterRuntimeCollection(agentId, prompt, options, promptStart);
     const existingAgent = this.requireSessionAgent(agentId);
     if (this.historySessions.has(existingAgent.session))
