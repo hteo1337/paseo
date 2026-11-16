@@ -1,3 +1,4 @@
+import { claimActiveWorkspaceForTest } from "./test-fixtures/reconciliation-registries.js";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -332,6 +333,8 @@ function createPaseoWorktreeForTest(options: {
     existsOnDisk: async () => true,
     listAll: async () => Array.from(workspaces.values()),
     listActive: async () => Array.from(workspaces.values()).filter((w) => !w.archivedAt),
+    getOrCreateActiveByCwd: (record, context) =>
+      claimActiveWorkspaceForTest(workspaceRegistry, record, context),
     get: async (workspaceId) => workspaces.get(workspaceId) ?? null,
     update: async (workspaceId, updater) => {
       const workspace = workspaces.get(workspaceId);
