@@ -124,6 +124,7 @@ describe("Claude spawn override", () => {
     expect(claudeSpawnCall).toBeDefined();
     const spawnOptions = claudeSpawnCall?.[2];
     expect(spawnOptions?.shell).toBe(false);
+    expect(spawnSpy.mock.results[0]?.value.killSignals).toContain("SIGTERM");
   });
 
   test("keeps the Paseo MCP bearer token off the Claude Code command line", async () => {
