@@ -430,6 +430,7 @@ export class PluginRuntime {
     this.sessionAttachments = new SessionAttachments(
       {
         sessionOpenPlugins: () => this.sessionOpenPlugins(),
+        waitForSessionOpenPlugins: () => this.waitForSessionOpenPlugins(),
         detachEverywhere: (agentId) => this.detachTools(agentId),
       },
       this.logger,
@@ -998,7 +999,7 @@ export class PluginRuntime {
   ): Promise<PluginWireBeforeRequests[Name]> {
     let request = validateBeforeRequest(name, input);
     const ids = new Set([...this.plugins.keys(), ...this.reloads.keys()]);
-    for (const id of Array.from(ids).sort()) {
+    for (const id of Array.from(ids).sort((left, right) => left.localeCompare(right))) {
       if (this.reloads.get(id)?.names.has(name)) await this.waitForReload(id, name);
       const loaded = this.plugins.get(id);
       if (!loaded) continue;
@@ -1152,6 +1153,18 @@ export class PluginRuntime {
 
   isToolPluginAvailable(pluginId: string, pluginInstanceId: string): boolean {
     return this.plugins.get(pluginId)?.instanceId === pluginInstanceId;
+  }
+
+  private async waitForSessionOpenPlugins(): Promise<SessionOpenPlugin[]> {
+    // Session attachments own open hooks on v0.18. Wait here so the provider
+    // cannot launch while a plugin that owns an open policy is unavailable.
+    for (;;) {
+      const pending = [...this.reloads.entries()]
+        .filter(([, reload]) => reload.names.has("agent.open.before"))
+        .map(([id]) => this.waitForReload(id, "agent.open.before"));
+      if (pending.length === 0) return this.sessionOpenPlugins();
+      await Promise.all(pending);
+    }
   }
 
   private sessionOpenPlugins(): SessionOpenPlugin[] {
