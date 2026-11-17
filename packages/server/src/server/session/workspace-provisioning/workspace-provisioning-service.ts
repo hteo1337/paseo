@@ -426,11 +426,8 @@ export function createWorkspaceProvisioningService(deps: {
       );
     }
     const create = async () => {
-      const baseMetadata =
-        checkout.isGit && checkout.isPaseoOwnedWorktree
-          ? await readPaseoWorktreeMetadata(checkout.worktreeRoot ?? normalizedCwd)
-          : null;
       const checkoutRoot = checkout.worktreeRoot ?? normalizedCwd;
+      const baseMetadata = await checkoutBaseMetadata(checkout, normalizedCwd);
       const { untrustedSource: inheritedUntrustedSource } = await resolveCheckoutUntrustedSource(
         checkoutRoot,
         baseMetadata?.untrustedSource,
@@ -440,8 +437,7 @@ export function createWorkspaceProvisioningService(deps: {
         workspaceId: context?.workspaceId ?? generateWorkspaceId(),
         projectId: project.projectId,
         ...initialWorkspacePlacement({ source: "checkout", cwd: normalizedCwd, checkout }),
-        baseBranch: baseMetadata?.baseRef ?? baseMetadata?.baseRefName ?? null,
-        worktreeManagerPluginId: baseMetadata?.worktreeManagerPluginId ?? null,
+        ...baseMetadata.fields,
         title: title?.trim() || null,
         metadata: context?.metadata,
         ...(inheritedUntrustedSource ? { untrustedSource: inheritedUntrustedSource } : {}),
@@ -466,6 +462,20 @@ export function createWorkspaceProvisioningService(deps: {
     return deps.withCheckoutLock && checkout.isGit && checkout.isPaseoOwnedWorktree
       ? deps.withCheckoutLock(checkout.worktreeRoot ?? normalizedCwd, create)
       : create();
+  }
+
+  async function checkoutBaseMetadata(checkout: ProjectCheckoutLitePayload, cwd: string) {
+    const metadata =
+      checkout.isGit && checkout.isPaseoOwnedWorktree
+        ? await readPaseoWorktreeMetadata(checkout.worktreeRoot ?? cwd)
+        : null;
+    return {
+      untrustedSource: metadata?.untrustedSource,
+      fields: {
+        baseBranch: metadata?.baseRef ?? metadata?.baseRefName ?? null,
+        worktreeManagerPluginId: metadata?.worktreeManagerPluginId ?? null,
+      },
+    };
   }
 
   async function createWorkspaceForWorktree(
@@ -742,10 +752,10 @@ export function createWorkspaceProvisioningService(deps: {
     if (next) {
       // Persist the recovered workspace before unarchiving agents so a failed write leaves
       // agents archived for retry, while deferring broadcast until agents finish unarchiving.
-      await workspaceRegistry.upsert(
-        next,
-        { requireUniqueActiveCwd: true, ...(deferPublish ? { publish: false, deferToken } : {}) },
-      );
+      await workspaceRegistry.upsert(next, {
+        requireUniqueActiveCwd: true,
+        ...(deferPublish ? { publish: false, deferToken } : {}),
+      });
     } else if (deferPublish && deferToken) {
       // Canceled mid-teardown undo: the workspace record is still active, so keep it visible
       // in WorkspaceDirectory reads for other clients while holding `workspace_update`

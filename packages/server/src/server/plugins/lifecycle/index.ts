@@ -390,9 +390,11 @@ function validateWorktreeBeforeResult(
   return next;
 }
 
+type AgentCreateHookResult = z.infer<(typeof beforeSchemas)["agent.create.before"]>;
+
 function validateAgentCreateResult(
-  previous: PluginHookRequests["agent.create.before"],
-  next: PluginHookRequests["agent.create.before"],
+  previous: AgentCreateHookResult,
+  next: AgentCreateHookResult,
 ): PluginHookRequests["agent.create.before"] {
   if (previous.config.cwd !== next.config.cwd) {
     throw new Error("agent.create.before hooks cannot change the workspace directory");
@@ -620,18 +622,4 @@ export class PluginHookHandlers implements PluginLifecycleRegistration {
       this.changed();
     };
   }
-}
-
-function sameSessionOpenIdentity(
-  previous: z.infer<(typeof beforeSchemas)["agent.open.before"]>,
-  next: z.infer<(typeof beforeSchemas)["agent.open.before"]>,
-): boolean {
-  const {
-    env: _oldEnv,
-    tools: _oldTools,
-    mcpServers: _oldMcp,
-    ...oldIdentity
-  } = { ...previous, background: previous.background, metadata: previous.metadata };
-  const { env: _newEnv, tools: _newTools, mcpServers: _newMcp, ...newIdentity } = next;
-  return isDeepStrictEqual(oldIdentity, newIdentity);
 }

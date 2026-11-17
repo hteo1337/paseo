@@ -1781,22 +1781,21 @@ describe("checkout approval state on open and unarchive", () => {
     });
   }
 
-  test("unarchiving an approved workspace onto an active unapproved checkout inherits untrustedSource", async () => {
+  test("unarchive refuses a path already owned by an active unapproved workspace", async () => {
     const dirs = createCheckoutDirs("unarchive-inherit");
     const original = await addWorktreeRecord(dirs, "feature/approved");
     await workspaceRegistry.archive(original.workspaceId, ARCHIVED_AT);
     const archivedOriginal = (await workspaceRegistry.get(original.workspaceId))!;
 
     const untrustedSource = sampleUntrustedSource(55);
-    await addWorktreeRecord(dirs, "contributor/pr-55", untrustedSource);
+    const active = await addWorktreeRecord(dirs, "contributor/pr-55", untrustedSource);
 
-    const restored = await provisioning.ensureWorkspaceRecordUnarchived(archivedOriginal);
-
-    expect(restored.archivedAt).toBeNull();
-    expect(restored.untrustedSource).toEqual(untrustedSource);
-    expect((await workspaceRegistry.get(original.workspaceId))?.untrustedSource).toEqual(
-      untrustedSource,
+    await expect(provisioning.ensureWorkspaceRecordUnarchived(archivedOriginal)).rejects.toThrow(
+      "Another active workspace already owns this path",
     );
+
+    expect(await workspaceRegistry.get(original.workspaceId)).toEqual(archivedOriginal);
+    expect(await workspaceRegistry.get(active.workspaceId)).toEqual(active);
   });
 
   test("unarchiving an approved workspace ignores archived unapproved records on the same path", async () => {
@@ -1870,7 +1869,7 @@ describe("checkout approval state on open and unarchive", () => {
     expect(opened.untrustedSource).toBeUndefined();
   });
 
-  test("unarchiving an old unapproved workspace onto a live approved checkout drops its stale untrustedSource", async () => {
+  test("unarchive refuses a path already owned by an active approved workspace", async () => {
     const dirs = createCheckoutDirs("unarchive-stale-block");
     const oldUntrusted = await addWorktreeRecord(
       dirs,
@@ -1880,15 +1879,14 @@ describe("checkout approval state on open and unarchive", () => {
     await workspaceRegistry.archive(oldUntrusted.workspaceId, ARCHIVED_AT);
     const archivedOldUntrusted = (await workspaceRegistry.get(oldUntrusted.workspaceId))!;
 
-    await addWorktreeRecord(dirs, "feature/fresh-approved");
+    const active = await addWorktreeRecord(dirs, "feature/fresh-approved");
 
-    const unarchived = await provisioning.ensureWorkspaceRecordUnarchived(archivedOldUntrusted);
+    await expect(
+      provisioning.ensureWorkspaceRecordUnarchived(archivedOldUntrusted),
+    ).rejects.toThrow("Another active workspace already owns this path");
 
-    expect(unarchived.archivedAt).toBeNull();
-    expect(unarchived.untrustedSource).toBeUndefined();
-    expect(
-      (await workspaceRegistry.get(oldUntrusted.workspaceId))?.untrustedSource,
-    ).toBeUndefined();
+    expect(await workspaceRegistry.get(oldUntrusted.workspaceId)).toEqual(archivedOldUntrusted);
+    expect(await workspaceRegistry.get(active.workspaceId)).toEqual(active);
   });
 
   test("canceled-archive undo with an active workspace record holds broadcast without hiding directory reads", async () => {

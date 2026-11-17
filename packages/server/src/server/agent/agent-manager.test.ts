@@ -1,4 +1,8 @@
-import type { AttachedAgentTool, PluginSessionsRuntime } from "../plugins/agent-tools.js";
+import type {
+  AttachedAgentTool,
+  PluginSessionsRuntime,
+  SessionOpenWireRequest,
+} from "../plugins/agent-tools.js";
 import { createIdleRuntimeCleanup } from "./idle-runtime-cleanup/index.js";
 import pino from "pino";
 import {
@@ -6429,6 +6433,19 @@ test("createAgent passes explicit model strings through to the provider", async 
   expect(client.lastConfig?.model).toBe("not-a-real-model");
 });
 
+function policyTestSessions(
+  onOpen: (request: SessionOpenWireRequest) => SessionOpenWireRequest,
+): PluginSessionsRuntime {
+  return {
+    ...instructionPluginSessions(() => []),
+    openSession: async (request) => ({
+      ...onOpen(request),
+      tools: [],
+      mcpServerOwners: {},
+    }),
+  };
+}
+
 test("session_open: model and title are present for create, resume and refresh", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-session-open-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
@@ -6436,8 +6453,7 @@ test("session_open: model and title are present for create, resume and refresh",
   const pluginLifecycle = {
     emit: () => {},
     before: async (name: string, request: unknown) => {
-      if (name === "agent.open.before" || name === "agent.session_opened")
-        openings.push({ ...(request as object), hook: name });
+      if (name === "agent.session_opened") openings.push({ ...(request as object), hook: name });
       return request;
     },
   } as PluginLifecycle;
@@ -6446,6 +6462,10 @@ test("session_open: model and title are present for create, resume and refresh",
     clients: { codex: new TestAgentClient() },
     logger,
     registry: storage,
+    pluginSessions: policyTestSessions((request) => {
+      openings.push({ ...request, hook: "agent.open.before" });
+      return request;
+    }),
     pluginLifecycle,
     idFactory: () => `00000000-0000-4000-8000-${String(nextId++).padStart(12, "0")}`,
   });
@@ -6530,10 +6550,14 @@ test("session_opened: ACP retains opus on sonnet resume and refuses it", async (
     clients: { codex: new ACPFallbackClient() },
     logger,
     registry: storage,
+    pluginSessions: policyTestSessions((request) => {
+      phases.push({ hook: "agent.open.before", model: request.model });
+      return request;
+    }),
     pluginLifecycle: {
       emit: () => {},
       before: async (name: string, request: { model?: string | null }) => {
-        if (name === "agent.open.before" || name === "agent.session_opened") {
+        if (name === "agent.session_opened") {
           phases.push({ hook: name, model: request.model ?? null });
           if (name === "agent.session_opened" && request.model === "opus") {
             throw new Error("opus refused for Fix x");
@@ -6941,11 +6965,14 @@ test("importProviderSession imports the selected session without listing and pub
     },
     registry: storage,
     logger,
+    pluginSessions: policyTestSessions((request) => {
+      openings.push({ ...request, hook: "agent.open.before" });
+      return request;
+    }),
     pluginLifecycle: {
       emit: () => {},
       before: async (name: string, request: unknown) => {
-        if (name === "agent.open.before" || name === "agent.session_opened")
-          openings.push({ ...(request as object), hook: name });
+        if (name === "agent.session_opened") openings.push({ ...(request as object), hook: name });
         return request;
       },
     } as PluginLifecycle,
@@ -6975,7 +7002,7 @@ test("importProviderSession imports the selected session without listing and pub
   expect(client.importLaunchContext).toEqual({
     agentId: imported.id,
     mcpServers: {},
-    mcpServerOwners: undefined,
+    mcpServerOwners: {},
     env: {
       PASEO_AGENT_ID: imported.id,
       PASEO_AGENT_CWD: workdir,
@@ -7041,11 +7068,14 @@ test("session_open: import reports effective model when persisted model is unkno
   const manager = new AgentManager({
     clients: { codex: new ImportClient() },
     logger,
+    pluginSessions: policyTestSessions((request) => {
+      openings.push({ ...request, hook: "agent.open.before" });
+      return request;
+    }),
     pluginLifecycle: {
       emit: () => {},
       before: async (name: string, request: unknown) => {
-        if (name === "agent.open.before" || name === "agent.session_opened")
-          openings.push({ ...(request as object), hook: name });
+        if (name === "agent.session_opened") openings.push({ ...(request as object), hook: name });
         return request;
       },
     } as PluginLifecycle,
@@ -7080,14 +7110,10 @@ test("session_open: account routing runs exactly once per import", async () => {
   const manager = new AgentManager({
     clients: { codex: new ImportClient() },
     logger,
-    pluginLifecycle: {
-      emit: () => {},
-      before: async (name: string, request: { env?: Record<string, string> }) => {
-        if (name !== "agent.open.before") return request;
-        calls += 1;
-        return { ...request, env: { ...request.env, X: `${request.env?.X ?? ""}1` } };
-      },
-    } as PluginLifecycle,
+    pluginSessions: policyTestSessions((request) => {
+      calls += 1;
+      return { ...request, env: { ...request.env, X: `${request.env?.X ?? ""}1` } };
+    }),
   });
   const imported = await manager.importProviderSession({
     provider: "codex",

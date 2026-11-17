@@ -230,18 +230,9 @@ const MutableMetadataGenerationConfigSchema = z
 
 // Keep the shared provider list omitted when a patch names only a metadata kind.
 // Zod applies inner defaults even under partial().
-const MutableMetadataGenerationConfigPatchSchema = z
-  .object({
-    providers: z.array(MutableStructuredGenerationProviderSchema).optional(),
-    // COMPAT(metadataGenerationInstructions): added in v0.18.0, keep optional while older daemons omit it.
-    instructions: z.string().optional(),
-    title: MutableMetadataGenerationKindConfigSchema.optional(),
-    branchName: MutableMetadataGenerationKindConfigSchema.optional(),
-    commitMessage: MutableMetadataGenerationKindConfigSchema.optional(),
-    pullRequest: MutableMetadataGenerationKindConfigSchema.optional(),
-    promptSuggestions: MutableMetadataGenerationKindConfigSchema.optional(),
-  })
-  .passthrough();
+const MutableMetadataGenerationConfigPatchSchema = MutableMetadataGenerationConfigSchema.extend({
+  providers: z.array(MutableStructuredGenerationProviderSchema).optional(),
+});
 
 const MutablePromptSuggestionsConfigSchema = z
   .object({

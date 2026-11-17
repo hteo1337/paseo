@@ -21,6 +21,7 @@ export interface SessionOpenPlugin {
 export interface SessionAttachmentPlugins {
   /** The running plugins that declare `agent.open.before`, in the order a session open runs them. */
   sessionOpenPlugins(): SessionOpenPlugin[];
+  waitForSessionOpenPlugins(): Promise<SessionOpenPlugin[]>;
   /** Every running plugin process, so a closed session leaves no tool definitions behind. */
   detachEverywhere(agentId: string): void;
 }
@@ -70,6 +71,7 @@ export class SessionAttachments {
 
   async open(request: SessionOpenWireRequest): Promise<PluginSessionOpenResult> {
     return this.serialize(request.agentId, async () => {
+      const plugins = await this.plugins.waitForSessionOpenPlugins();
       // Each plugin attaches its tools again below, and a plugin that left the chain keeps none. Until the launch
       // takes over, the running session's record stays, and its plugins attach again on its next refresh if the
       // launch fails.
@@ -80,7 +82,7 @@ export class SessionAttachments {
       const base: SessionOpenWireRequest = { ...request, tools: [], mcpServers: {} };
       const contributions: Contribution[] = [];
       let current = base;
-      for (const plugin of this.plugins.sessionOpenPlugins()) {
+      for (const plugin of plugins) {
         const input: SessionOpenWireRequest = { ...current, tools: [], mcpServers: {} };
         try {
           const output = await plugin.open(input);

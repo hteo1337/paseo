@@ -14,7 +14,7 @@ test("agent.create provenance survives an old plugin return and cannot be change
     callerAgentId: null,
     labels: { dispatch_task_id: "task" },
   };
-  const input = { config: { provider: "codex", cwd: "/project" }, creation };
+  const input = { config: { provider: "codex", cwd: "/project" }, workspaceId: null, creation };
   hooks.before("agent.create", ({ request }) => ({
     config: { ...request.config, title: "modified" },
   }));
@@ -414,6 +414,7 @@ test("session-open instructions compose, survive old hooks, and are ignored for 
     purpose: "interactive",
     env: {},
     title: null,
+    model: null,
     labels: {},
     metadata: {},
     tools: [],
@@ -428,6 +429,7 @@ test("session-open instructions compose, survive old hooks, and are ignored for 
     paseo,
   );
   expect(history).not.toHaveProperty("appendSystemPrompt");
+});
 
 test("set_model: a throw refuses and a changed result throws", async () => {
   const input = {
@@ -544,6 +546,7 @@ const openInput = {
   reason: "resume",
   purpose: "interactive",
   env: {},
+  model: null,
   title: null,
   labels: {},
   metadata: {},

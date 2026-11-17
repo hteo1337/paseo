@@ -216,7 +216,6 @@ async function archiveByScopeWithPriority(
     await stopWorkspaceSetups(dependencies, target.setupWorkspaceIds, request.requestId);
     checkpoint();
 
-
     const releaseRunHold = request.holdNewRuns?.();
     let removedDirectory = false;
     let directoryLeftBehind: ArchiveResult["directoryLeftBehind"];
@@ -242,13 +241,14 @@ async function archiveByScopeWithPriority(
       if (storedAbort) return storedAbort;
 
       // Once teardown starts, cancellation commits to completion.
-      const { archivedAgents, archivedWorkspaceIds, deferredByAgentIds } = await archiveTargetRecords(
-        dependencies,
-        targetWorkspaceIds,
-        { requestId: request.requestId, checkpoint, archivedAt },
-        storedRecordsByWorkspace,
-        Boolean(request.holdNewRuns),
-      );
+      const { archivedAgents, archivedWorkspaceIds, deferredByAgentIds } =
+        await archiveTargetRecords(
+          dependencies,
+          targetWorkspaceIds,
+          { requestId: request.requestId, checkpoint, archivedAt },
+          storedRecordsByWorkspace,
+          Boolean(request.holdNewRuns),
+        );
       checkpoint();
       if (deferredByAgentIds.length > 0) {
         return {

@@ -45,6 +45,7 @@ import {
   type HostRuntimeSnapshot,
   getHostRuntimeStore,
   isHostRuntimeConnected,
+  useHostMutations,
   useHostRuntimeClient,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
@@ -212,6 +213,20 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
       ) : null}
     </View>
   );
+}
+
+function formatHostConnectionLabel(connection: HostConnection, t: TFunction): string {
+  if (connection.type === "routed") return `Via ${connection.originServerId}`;
+  if (connection.type === "relay") {
+    return `${t("settings.host.badges.relay")} (${connection.relayEndpoint})`;
+  }
+  if (connection.type === "directSocket" || connection.type === "directPipe") {
+    return `${t("settings.host.badges.local")} (${connection.path})`;
+  }
+  if (connection.type === "remoteSsh") {
+    return `${t("settings.host.badges.remoteSsh")} (${connection.host})`;
+  }
+  return `TCP (${connection.endpoint})`;
 }
 
 function getHostConnectionFailure(snapshot: HostRuntimeSnapshot | null) {

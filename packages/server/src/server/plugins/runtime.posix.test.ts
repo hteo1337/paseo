@@ -310,8 +310,6 @@ export default function contribute(server) {
     }
   });
 
-
-
   it("bounds pending RPCs, recovers slots and attributes slow requests without payloads", async () => {
     const directory = await createPlugin("bounded", `export default function() {}`);
     const child = createReloadChild("bounded", [], ["wait"]);
@@ -511,12 +509,16 @@ export default function contribute(server) {
 
   it("barrier: a create during reload waits for the new instance; unrelated hooks are not gated", async () => {
     const source = (title: string) =>
-      `export default function contribute(server) { server.before("agent.create", ({ request }) => ({ ...request, config: { ...request.config, title: "${title}" } })); server.before("agent.session_opened", ({ request }) => request); return () => {}; }`;
+      `export default function contribute(server) { server.before("agent.create", ({ request }) => ({ ...request, config: { ...request.config, title: "${title}" } })); server.before("agent.session_opened", ({ request }) => request); server.addHook("agent.open.before", ({ request }) => ({ ...request, env: { ...request.env, POLICY: "${title}" } })); return () => {}; }`;
     const directory = await createPlugin("policy", source("old"));
     const runtime = createTestRuntime();
     await runtime.startPlugin("policy", directory);
     runtime.beginReload("policy");
-    const request = { config: { provider: "codex" as const, cwd: "/project" }, env: {} };
+    const request = {
+      config: { provider: "codex" as const, cwd: "/project" },
+      env: {},
+      workspaceId: null,
+    };
     const pending = runtime.before("agent.create.before", request);
     const opened = {
       agentId: "agent",
@@ -530,6 +532,23 @@ export default function contribute(server) {
       title: null,
     };
     const pendingOpened = runtime.before("agent.session_opened", opened);
+    const pendingSession = runtime.sessionAttachments.open({
+      agentId: opened.agentId,
+      provider: opened.provider,
+      cwd: opened.cwd,
+      workspaceId: opened.workspaceId,
+      reason: opened.reason,
+      purpose: opened.purpose,
+      model: opened.model,
+      title: opened.title,
+      env: {},
+      background: false,
+      labels: {},
+      metadata: {},
+      tools: [],
+      mcpServers: {},
+    });
+    void pendingSession.catch(() => undefined);
     let openedSettled = false;
     void pendingOpened.then(() => {
       openedSettled = true;
@@ -563,6 +582,7 @@ export default function contribute(server) {
       config: { ...request.config, title: "new" },
     });
     await expect(pendingOpened).resolves.toEqual(opened);
+    await expect(pendingSession).resolves.toMatchObject({ env: { POLICY: "new" } });
     await runtime.stopAll();
   }, 20_000);
 
@@ -2641,6 +2661,7 @@ describe("open-hook launch wrap across plugins", () => {
     reason: "resume" as const,
     purpose: "interactive" as const,
     env: {},
+    model: null,
     title: null,
     background: false,
     labels: {},
@@ -2670,7 +2691,7 @@ describe("open-hook launch wrap across plugins", () => {
       await createPlugin("paseo-safehouse", "export default {}"),
     );
     try {
-      return await runtime.before("agent.open.before", request);
+      return await runtime.sessionAttachments.open(request);
     } finally {
       expect(calls).toEqual(["paseo-safehouse", "zerosub"]);
       await runtime.stopAll();

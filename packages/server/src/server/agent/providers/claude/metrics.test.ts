@@ -102,7 +102,7 @@ describe("Claude result metrics", () => {
   });
 });
 
-// A query that answers each prompt with init and a result, the way Claude Code does.
+// A query that reports the profile, the model that answered, and the result.
 function resultQuery(results: Array<Record<string, unknown>>): ClaudeQueryFactory {
   return ({ prompt }) => {
     let turn = 0;
@@ -115,6 +115,17 @@ function resultQuery(results: Array<Record<string, unknown>>): ClaudeQueryFactor
           session_id: "metrics-session",
           permissionMode: "default",
           model: "claude-sonnet-4-6",
+        };
+        yield {
+          type: "assistant",
+          uuid: `assistant-${turn}`,
+          session_id: "metrics-session",
+          parent_tool_use_id: null,
+          message: {
+            id: `message-${turn}`,
+            model: "claude-sonnet-4-6",
+            content: [],
+          },
         };
         yield result({ uuid: `result-${turn}`, ...results[turn] });
         turn += 1;
