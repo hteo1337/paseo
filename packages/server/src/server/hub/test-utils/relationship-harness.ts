@@ -1430,7 +1430,8 @@ export class HubRelationshipHarness {
   }
 
   private async createHome(): Promise<void> {
-    this.root = await mkdtemp(path.join(tmpdir(), "paseo-hub-relationship-"));
+    // Workspace provisioning identifies Git roots canonically, including macOS /var aliases.
+    this.root = realpathSync(await mkdtemp(path.join(tmpdir(), "paseo-hub-relationship-")));
     await cp(await getHubGitTemplate(), this.root, { recursive: true });
     this.paseoHome = path.join(this.root, ".paseo");
     const staticDir = path.join(this.root, "static");

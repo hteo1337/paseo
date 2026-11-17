@@ -955,7 +955,7 @@ describe("archiveIfSafe", () => {
     expect(existsSync(worktree.worktreePath)).toBe(true);
   });
 
-  test("real outcome: skips teardown commands for an unapproved cross-repository checkout", async () => {
+  test("real outcome: keeps an unapproved checkout and skips teardown commands on auto-archive", async () => {
     const { tempDir, repoDir } = createGitRepo();
     const markerName = "auto-archive-merge-teardown.log";
     const marker = path.join(repoDir, markerName);
@@ -1013,9 +1013,9 @@ describe("archiveIfSafe", () => {
       log: harness.log,
     });
 
-    expect(assertWorkspaceAutomationAllowed).toHaveBeenCalledWith(workspaceId);
+    expect(assertWorkspaceAutomationAllowed).not.toHaveBeenCalled();
     expect(archivedWorkspaceIds.has(workspaceId)).toBe(true);
-    expect(existsSync(worktree.worktreePath)).toBe(false);
+    expect(existsSync(worktree.worktreePath)).toBe(true);
     expect(existsSync(marker)).toBe(false);
   });
 

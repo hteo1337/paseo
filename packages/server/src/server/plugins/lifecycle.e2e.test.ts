@@ -524,8 +524,7 @@ test("agent creation hooks change the provider and environment before the sessio
     acknowledgeClose: true,
     hooks: `
   server.addHook("agent.create.before", async ({ request }) => {
-    console.log(JSON.stringify({ hook: "agent.create.before", workspaceId: request.workspaceId }));
-    console.log(JSON.stringify({ hook: "agent.create.before", creation: request.creation }));
+    console.log(JSON.stringify({ hook: "agent.create.before", workspaceId: request.workspaceId, creation: request.creation }));
     return { ...request, config: { ...request.config, provider: "${PROVIDER_ID}", model: "shutdown-model" }, env: { ...request.env, HOOK_CREATE: "created" } };
   });
   server.addHook("agent.open.before", async ({ request }) => {
@@ -562,11 +561,13 @@ test("agent creation hooks change the provider and environment before the sessio
     });
     const workspaceId = workspace.workspace!.id;
     const agent = await client.createAgent({
-      provider: "claude",
-      cwd: directory,
+      config: {
+        provider: "claude",
+        cwd: directory,
+        title: "Hook test",
+        systemPrompt: "Saved instructions",
+      },
       workspaceId,
-      title: "Hook test",
-      systemPrompt: "Saved instructions",
       labels: { direct: "operator" },
     });
     expect(agent.provider).toBe(PROVIDER_ID);
