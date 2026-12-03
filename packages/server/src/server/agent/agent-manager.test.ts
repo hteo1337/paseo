@@ -17,7 +17,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 
-import pino from "pino";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import {
   AgentBusyDuringArchiveError,
@@ -480,7 +479,7 @@ test("allowed autonomous turn receives untagged events after refused cancellatio
     await (
       manager as unknown as { drainSessionEvents(agentId: string): Promise<void> }
     ).drainSessionEvents(agent.id);
-    expect(manager.getTimeline(agent.id)).toContainEqual({
+    expect(await manager.getTimeline(agent.id)).toContainEqual({
       type: "assistant_message",
       text: "allowed output",
     });
@@ -554,7 +553,7 @@ test("foreground prompt waits for refused autonomous cancellation before startin
     ]);
     expect(start).toHaveBeenCalledOnce();
     expect(sources).toEqual(["autonomous", "prompt"]);
-    expect(manager.getTimeline(agent.id)).toContainEqual({
+    expect(await manager.getTimeline(agent.id)).toContainEqual({
       type: "assistant_message",
       text: "foreground output",
     });
@@ -610,7 +609,7 @@ test("untagged output emitted during a refusing hook never reaches a later turn"
       provider: "codex",
       runtimeInfo: { provider: "codex", sessionId: session!.id, model: "new-model", modeId: null },
     });
-    expect(manager.getTimeline(agent.id)).toEqual([]);
+    expect(await manager.getTimeline(agent.id)).toEqual([]);
     hookGate.resolve();
     await vi.waitFor(() => expect(manager.getAgent(agent.id)?.lifecycle).toBe("idle"));
     expect(manager.getAgent(agent.id)?.runtimeInfo?.model).toBe("new-model");
@@ -624,7 +623,7 @@ test("untagged output emitted during a refusing hook never reaches a later turn"
     await (
       manager as unknown as { drainSessionEvents(agentId: string): Promise<void> }
     ).drainSessionEvents(agent.id);
-    expect(manager.getTimeline(agent.id)).toEqual([
+    expect(await manager.getTimeline(agent.id)).toEqual([
       { type: "assistant_message", text: "allowed output" },
     ]);
   } finally {
@@ -669,12 +668,12 @@ test("untagged output emitted during an allowing hook reaches its turn", async (
       provider: "codex",
       item: { type: "assistant_message", text: "buffered output" },
     });
-    expect(manager.getTimeline(agent.id)).toEqual([]);
+    expect(await manager.getTimeline(agent.id)).toEqual([]);
     hookGate.resolve();
     await (
       manager as unknown as { drainSessionEvents(agentId: string): Promise<void> }
     ).drainSessionEvents(agent.id);
-    expect(manager.getTimeline(agent.id)).toContainEqual({
+    expect(await manager.getTimeline(agent.id)).toContainEqual({
       type: "assistant_message",
       text: "buffered output",
     });
@@ -725,8 +724,8 @@ test("foreground prompt waits for an approved autonomous turn to finish", async 
       item: { type: "assistant_message", text: "autonomous output" },
     });
     hookGate.resolve();
-    await vi.waitFor(() =>
-      expect(manager.getTimeline(agent.id)).toContainEqual({
+    await vi.waitFor(async () =>
+      expect(await manager.getTimeline(agent.id)).toContainEqual({
         type: "assistant_message",
         text: "autonomous output",
       }),
@@ -1094,7 +1093,6 @@ test.each(["create", "resume"] as const)(
     const client = new TestAgentClient();
     const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
     const deleteAgentState = vi.spyOn(manager, "deleteAgentState");
-    const deleteCommittedTimeline = vi.spyOn(manager, "deleteCommittedTimeline");
     const writeSnapshot = vi.spyOn(storage, "applySnapshot");
     const checkProvider = vi.spyOn(client, "isAvailable");
     const createSession = vi.spyOn(client, "createSession");
@@ -1114,7 +1112,6 @@ test.each(["create", "resume"] as const)(
     try {
       await expect(register()).rejects.toThrow("workspace is being archived");
       expect(deleteAgentState).not.toHaveBeenCalled();
-      expect(deleteCommittedTimeline).not.toHaveBeenCalled();
       expect(checkProvider).not.toHaveBeenCalled();
       expect(createSession).not.toHaveBeenCalled();
       expect(resumeSession).not.toHaveBeenCalled();

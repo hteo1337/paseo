@@ -3578,6 +3578,14 @@ class ClaudeAgentSession implements AgentSession {
     );
   }
 
+  private recordLaunchOptionsModel(model: string | undefined): void {
+    // Query recreation does not prove the effective model returned to its launch option.
+    if (!this.lastRuntimeModel) {
+      this.lastOptionsModel = model ?? null;
+    }
+    this.cachedRuntimeInfo = null;
+  }
+
   getOwnedProcessIds(): number[] {
     return this.childProcess?.pid ? [this.childProcess.pid] : [];
   }
@@ -4373,11 +4381,7 @@ class ClaudeAgentSession implements AgentSession {
     if (this.config.model) {
       base.model = this.config.model;
     }
-    // Query recreation does not prove the effective model returned to its launch option.
-    if (!this.lastRuntimeModel) {
-      this.lastOptionsModel = base.model ?? null;
-    }
-    this.cachedRuntimeInfo = null;
+    this.recordLaunchOptionsModel(base.model);
     if (this.claudeSessionId && !this.pendingFreshSessionId) {
       base.resume = this.claudeSessionId;
     }

@@ -641,11 +641,11 @@ export class WorkspaceDirectory {
     return this.emptyProjectsFromRecords(persistedWorkspaces, persistedProjects, options);
   }
 
-  private emptyProjectsFromRecords(
+  private async emptyProjectsFromRecords(
     persistedWorkspaces: PersistedWorkspaceRecord[],
     persistedProjects: PersistedProjectRecord[],
     options?: { includeBackground?: boolean },
-  ): WorkspaceProjectDescriptor[] {
+  ): Promise<WorkspaceProjectDescriptor[]> {
     // A project whose only workspaces are hidden reads as empty to that caller.
     const projectIdsWithActiveWorkspaces = new Set(
       (await this.existingActiveWorkspaces(persistedWorkspaces, persistedProjects))
@@ -817,9 +817,11 @@ export class WorkspaceDirectory {
     const projectIdFilter = filter?.projectId?.trim();
     const emptyProjects = cursorToken
       ? []
-      : this.emptyProjectsFromRecords(persistedWorkspaces, persistedProjects, {
-          includeBackground: filter?.includeBackground,
-        }).filter((project) => !projectIdFilter || project.projectId === projectIdFilter);
+      : (
+          await this.emptyProjectsFromRecords(persistedWorkspaces, persistedProjects, {
+            includeBackground: filter?.includeBackground,
+          })
+        ).filter((project) => !projectIdFilter || project.projectId === projectIdFilter);
 
     this.deps.logger.debug(
       {

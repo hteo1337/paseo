@@ -699,7 +699,12 @@ async function finishArchiveDirectory(
     );
     return { removedDirectory: false };
   }
-  return maybeRemoveDirectory(dependencies, request, target, archivedWorkspaceIds);
+  return maybeRemoveDirectory(
+    dependencies,
+    { ...request, force: request.force ?? false },
+    target,
+    archivedWorkspaceIds,
+  );
 }
 
 async function maybeRemoveDirectory(

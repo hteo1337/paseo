@@ -43,7 +43,11 @@ import {
 } from "./sync/index.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { z } from "zod";
-import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/protocol/messages";
+import type {
+  PluginRpcInvocationScope,
+  SessionEventSubscription,
+  WSOutboundMessage,
+} from "@getpaseo/protocol/messages";
 import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
@@ -4815,7 +4819,7 @@ export class DaemonClientCore {
     options?: { timeout?: number; skipQueue?: boolean },
   ): Promise<KeeperPayload<TType>> {
     const requestId = this.createRequestId();
-    const message = SessionInboundMessageSchema.parse({ ...request, requestId });
+    const message = this.codec.parseInbound({ ...request, requestId });
     return this.sendRequest({
       requestId,
       message,
@@ -4964,7 +4968,7 @@ export class DaemonClientCore {
     options?: { draftCwd?: string },
   ): Promise<boolean> {
     const requestId = this.createRequestId();
-    const message = SessionInboundMessageSchema.parse({
+    const message = this.codec.parseInbound({
       type: "agent.prompt_suggestions.request",
       agentId,
       requestId,
@@ -7569,7 +7573,12 @@ export class DaemonClientCore {
    * A `Uint8Array` input or output crosses the wire as a binary frame. Any other value is JSON and
    * must not contain a `Uint8Array`.
    */
-  async invokePluginRpc(pluginId: string, method: string, input: unknown): Promise<unknown> {
+  async invokePluginRpc(
+    pluginId: string,
+    method: string,
+    input: unknown,
+    scope?: PluginRpcInvocationScope,
+  ): Promise<unknown> {
     assertPluginWireValue(input, "input");
     const requestId = this.createRequestId();
     if (!(input instanceof Uint8Array)) {
@@ -7581,16 +7590,24 @@ export class DaemonClientCore {
           pluginId,
           method,
           input,
+          ...(scope ? { scope } : {}),
         },
         responseType: "plugin.rpc.invoke.response",
       });
       return payload.output;
     }
     this.requirePluginSubscriptions();
-    const frame = encodePluginInputFrame({ requestId, pluginId, method, payload: input });
+    const frame = encodePluginInputFrame({ requestId, pluginId, method, payload: input, scope });
     const payload = await this.sendCorrelatedRequest({
       requestId,
-      message: { type: "plugin.rpc.invoke.request", requestId, pluginId, method, input: null },
+      message: {
+        type: "plugin.rpc.invoke.request",
+        requestId,
+        pluginId,
+        method,
+        input: null,
+        ...(scope ? { scope } : {}),
+      },
       responseType: "plugin.rpc.invoke.response",
       options: { skipQueue: true },
       transmit: () => this.sendBinaryFrame(frame),

@@ -773,7 +773,9 @@ export class FileBackedWorkspaceRegistry
             matchesCwd(candidate.cwd),
         )
       ) {
-        throw new Error("Another active workspace already owns this path; select its explicit workspaceId");
+        throw new Error(
+          "Another active workspace already owns this path; select its explicit workspaceId",
+        );
       }
       records.set(parsed.workspaceId, parsed);
     });
