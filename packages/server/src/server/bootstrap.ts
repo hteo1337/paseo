@@ -375,6 +375,7 @@ export type DaemonLifecycleIntent =
 
 export interface PaseoDaemonConfig {
   maxInflightRequests?: number;
+  maxPrincipalInflightRequests?: number;
   listen: string;
   paseoHome: string;
   daemonVersion?: string;
@@ -2091,6 +2092,7 @@ async function assemblePaseoDaemon({
                 startPaused: true,
                 keeperControl,
                 maxInflightRequests: config.maxInflightRequests,
+                maxPrincipalInflightRequests: config.maxPrincipalInflightRequests,
               },
               workspaceAutoName,
               workspaceRuntimeStore,
