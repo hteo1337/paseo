@@ -7570,6 +7570,7 @@ export const FileUploadResponseSchema = z.object({
     requestId: z.string(),
     file: UploadedFileAttachmentSchema.nullable(),
     error: z.string().nullable(),
+    code: z.literal("resource_limit").optional(),
   }),
 });
 
