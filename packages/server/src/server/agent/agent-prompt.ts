@@ -177,6 +177,19 @@ export async function startAgentRun(
 ): Promise<PromptDispatchResult> {
   const release = agentManager.beginAgentUse?.(agentId);
   try {
+    return await startAgentRunInUse(agentManager, agentId, prompt, logger, options);
+  } finally {
+    release?.();
+  }
+}
+
+async function startAgentRunInUse(
+  agentManager: AgentRunController,
+  agentId: string,
+  prompt: AgentPromptInput,
+  logger: Logger,
+  options?: StartAgentRunOptions,
+): Promise<PromptDispatchResult> {
   const snapshot = agentManager.getAgent(agentId);
   logger.trace(
     {
@@ -224,7 +237,6 @@ export async function startAgentRun(
     promptStart.end();
     throw error;
   }
-  } finally { release?.(); }
 }
 
 async function startAgentRunInner(
@@ -517,7 +529,9 @@ export async function sendPromptToAgent(
     (joined) =>
       sendPreparedPromptToAgent({
         ...send,
-        useOwnerId: params.useOwnerId ?? (source && "agentId" in source ? `agent:${source.agentId}` : undefined),
+        useOwnerId:
+          params.useOwnerId ??
+          (source && "agentId" in source ? `agent:${source.agentId}` : undefined),
         prompt: joined.prompt,
         uploadedImages: joined.uploadedImages,
         sessionMode: joined.sessionMode,
@@ -535,57 +549,59 @@ export async function sendPreparedPromptToAgent(
 ): Promise<PromptDispatchResult> {
   const release = params.agentManager.beginAgentUse(params.agentId, params.useOwnerId);
   try {
-  const unarchive = params.unarchive ?? true;
+    const unarchive = params.unarchive ?? true;
 
-  const record = await params.agentStorage.get(params.agentId);
-  let archivedAtToRestore: string | null = null;
-  if (record?.archivedAt) {
-    if (!unarchive) {
-      return { disposition: "turn_started", started: Promise.resolve() };
+    const record = await params.agentStorage.get(params.agentId);
+    let archivedAtToRestore: string | null = null;
+    if (record?.archivedAt) {
+      if (!unarchive) {
+        return { disposition: "turn_started", started: Promise.resolve() };
+      }
+      if (await unarchiveAgentState(params.agentStorage, params.agentManager, params.agentId)) {
+        archivedAtToRestore = record.archivedAt;
+      }
     }
-    if (await unarchiveAgentState(params.agentStorage, params.agentManager, params.agentId)) {
-      archivedAtToRestore = record.archivedAt;
-    }
-  }
 
-  try {
-    await ensureAgentLoaded(params.agentId, {
-      useOwnerId: params.useOwnerId,
-      agentManager: params.agentManager,
-      agentStorage: params.agentStorage,
-      logger: params.logger,
+    try {
+      await ensureAgentLoaded(params.agentId, {
+        useOwnerId: params.useOwnerId,
+        agentManager: params.agentManager,
+        agentStorage: params.agentStorage,
+        logger: params.logger,
+      });
+    } catch (error) {
+      // A send that could not load the agent leaves it where it was: still archived.
+      // Concurrent sends share this load, so none of them holds a live session.
+      if (archivedAtToRestore) {
+        await params.agentManager.archiveSnapshot(params.agentId, archivedAtToRestore);
+      }
+      throw error;
+    }
+
+    if (params.idleOnly && params.agentManager.hasInFlightRun(params.agentId)) {
+      throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);
+    }
+    if (params.sessionMode) {
+      await params.agentManager.setAgentMode(params.agentId, params.sessionMode);
+    }
+
+    await params.beforeDispatch?.();
+    if (!params.idleOnly && params.admit?.() === false) {
+      throw new Error("Queued agent message was withdrawn");
+    }
+    return await startAgentRun(params.agentManager, params.agentId, params.prompt, params.logger, {
+      replaceRunning: params.replaceRunning ?? !params.idleOnly,
+      idleOnly: params.idleOnly,
+      admit: params.admit,
+      onDispatch: params.onDispatch,
+      activeTurnBehavior: params.activeTurnBehavior,
+      clearPendingPermissions: params.clearPendingPermissions,
+      runOptions: params.runOptions,
+      uploadedImages: params.uploadedImages,
     });
-  } catch (error) {
-    // A send that could not load the agent leaves it where it was: still archived.
-    // Concurrent sends share this load, so none of them holds a live session.
-    if (archivedAtToRestore) {
-      await params.agentManager.archiveSnapshot(params.agentId, archivedAtToRestore);
-    }
-    throw error;
+  } finally {
+    release();
   }
-
-  if (params.idleOnly && params.agentManager.hasInFlightRun(params.agentId)) {
-    throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);
-  }
-  if (params.sessionMode) {
-    await params.agentManager.setAgentMode(params.agentId, params.sessionMode);
-  }
-
-  await params.beforeDispatch?.();
-  if (!params.idleOnly && params.admit?.() === false) {
-    throw new Error("Queued agent message was withdrawn");
-  }
-  return await startAgentRun(params.agentManager, params.agentId, params.prompt, params.logger, {
-    replaceRunning: params.replaceRunning ?? !params.idleOnly,
-    idleOnly: params.idleOnly,
-    admit: params.admit,
-    onDispatch: params.onDispatch,
-    activeTurnBehavior: params.activeTurnBehavior,
-    clearPendingPermissions: params.clearPendingPermissions,
-    runOptions: params.runOptions,
-    uploadedImages: params.uploadedImages,
-  });
-  } finally { release(); }
 }
 
 export async function startCreatedAgentInitialPrompt(

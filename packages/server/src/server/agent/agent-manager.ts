@@ -1112,6 +1112,14 @@ function agentIdentityEnv({
 }
 
 // Launch env and the registered agent must agree, or the next snapshot erases the stored workspace.
+function resolveResumeTitle(
+  overrides: Partial<AgentSessionConfig> | undefined,
+  record: { title?: string | null } | null,
+  storedConfig: { title?: string | null },
+): string | null {
+  return overrides?.title ?? record?.title ?? nullableHookValue(storedConfig.title);
+}
+
 function resolveResumeWorkspaceId({
   options,
   record,
@@ -2255,11 +2263,7 @@ export class AgentManager {
     for (const [agentId, agent] of this.agents) {
       const residentLastUsedAt = this.residentLastUsedAt.get(agentId) ?? null;
       const idleDurationMs = now - (residentLastUsedAt ?? now);
-      const runningSubagentIds = this.providerSubagents
-        .list(agentId)
-        .filter((child) => child.status === "running")
-        .map((child) => child.id)
-        .sort();
+      const runningSubagentIds = [...(this.runningProviderSubagents.get(agentId) ?? [])].sort();
       const operands = {
         agentId,
         provider: agent.provider,
@@ -2317,7 +2321,7 @@ export class AgentManager {
       !this.hasInFlightRun(agentId) &&
       !this.autonomousTurnPhases.has(agentId) &&
       !this.foregroundMutationTails.has(agentId) &&
-      !this.providerSubagents.list(agentId).some((child) => child.status === "running") &&
+      !this.runningProviderSubagents.has(agentId) &&
       agent.pendingPermissions.size === 0 &&
       agent.session.getPendingPermissions().length === 0 &&
       !agent.session.hasLiveTerminals?.() &&
@@ -2359,7 +2363,12 @@ export class AgentManager {
         });
         unloaded += 1;
         this.logger.info(
-          { agentId, provider: agent.provider, idleDurationMs, reapedProcesses: result?.reapedProcesses },
+          {
+            agentId,
+            provider: agent.provider,
+            idleDurationMs,
+            reapedProcesses: result?.reapedProcesses,
+          },
           "Idle agent unloaded",
         );
       });
@@ -2801,7 +2810,7 @@ export class AgentManager {
     }
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
     const model = nullableHookValue(storedConfig.model);
-    const title = overrides?.title ?? record?.title ?? nullableHookValue(storedConfig.title);
+    const title = resolveResumeTitle(overrides, record, storedConfig);
     const launchContext = await this.buildLaunchContext(
       resolvedAgentId,
       client,
@@ -2840,7 +2849,7 @@ export class AgentManager {
       model,
       title,
     });
-    return this.registerSession(session, storedConfig, resolvedAgentId, {
+    const registered = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
       ...options,
       // The caller read its metadata and attention before this turn in the lane; a setMetadata
@@ -3422,6 +3431,7 @@ export class AgentManager {
           reason: "create",
           purpose: "interactive",
           workspaceId: source.workspaceId ?? null,
+          model: nullableHookValue(storedConfig.model),
           title: source.persistedTitle,
           background: source.background,
           labels: source.labels,
@@ -4224,9 +4234,7 @@ export class AgentManager {
       validateAgentId(agentId, "archiveAgent");
       throw new Error(`Unknown agent '${agentId}'`);
     }
-    if (options?.requireIdle && this.hasInFlightRun(agentId)) {
-      throw new AgentBusyDuringArchiveError(agentId);
-    }
+    this.assertIdleForArchive(agentId, options);
     if (agent.internal) {
       // Nothing about an internal agent is on disk, and archiving must not put
       // it there. Its final snapshot is kept in memory for a while (see
@@ -4239,11 +4247,7 @@ export class AgentManager {
         { archivedAt, updatedAt: archivedAt },
       );
       await this.closeAgentRuntime(agentId, undefined, {
-        onBeforeClose: options?.requireIdle
-          ? () => {
-              if (this.hasInFlightRun(agentId)) throw new AgentBusyDuringArchiveError(agentId);
-            }
-          : undefined,
+        onBeforeClose: this.archiveIdleRecheck(agentId, options),
       });
       await this.deleteAgentState(agentId);
       this.retireInternalAgent({ record, lastMessage });
@@ -4263,9 +4267,7 @@ export class AgentManager {
     }
 
     // Only auto-archive teardown opts into this recheck; manual archive is unaffected.
-    if (options?.requireIdle && this.hasInFlightRun(agentId)) {
-      throw new AgentBusyDuringArchiveError(agentId);
-    }
+    this.assertIdleForArchive(agentId, options);
 
     const archivedRecord = await this.markRecordArchived(stored, requestedArchivedAt);
     const { archivedAt } = archivedRecord;
@@ -4274,13 +4276,7 @@ export class AgentManager {
       await this.closeAgentRuntime(agentId, undefined, {
         // Same recheck as above, but immediately before session.close() so a turn
         // that starts during markRecordArchived's awaits cannot slip through.
-        onBeforeClose: options?.requireIdle
-          ? () => {
-              if (this.hasInFlightRun(agentId)) {
-                throw new AgentBusyDuringArchiveError(agentId);
-              }
-            }
-          : undefined,
+        onBeforeClose: this.archiveIdleRecheck(agentId, options),
       });
     } catch (error) {
       if (error instanceof AgentBusyDuringArchiveError) {
@@ -4295,6 +4291,20 @@ export class AgentManager {
     await this.cascadeArchiveChildren(archivedRecord);
 
     return { archivedAt };
+  }
+
+  private assertIdleForArchive(agentId: string, options?: { requireIdle?: boolean }): void {
+    if (options?.requireIdle && this.hasInFlightRun(agentId)) {
+      throw new AgentBusyDuringArchiveError(agentId);
+    }
+  }
+
+  private archiveIdleRecheck(
+    agentId: string,
+    options?: { requireIdle?: boolean },
+  ): (() => void) | undefined {
+    if (!options?.requireIdle) return undefined;
+    return () => this.assertIdleForArchive(agentId, options);
   }
 
   // Children created via the MCP `create_agent` tool carry the parent-agent-id
@@ -5028,7 +5038,8 @@ export class AgentManager {
     // Defer state emission across the close so closing an archived history runtime
     // does not broadcast a spurious archived removal before the unarchived snapshot lands.
     const closedAgent = this.agents.has(agentId)
-      ? (await this.closeAgentRuntime(agentId, undefined, { emitState: false }))?.closedAgent ?? null
+      ? ((await this.closeAgentRuntime(agentId, undefined, { emitState: false }))?.closedAgent ??
+        null)
       : null;
 
     let nextRecord: StoredAgentRecord;
@@ -5421,21 +5432,9 @@ export class AgentManager {
       await this.settleOpenRewind(agent, { judge: false });
       effectivePrompt = await this.maybeAttachEmptySegmentHandoff(agent, prompt);
       this.trackPendingSubmittedPrompt(options, effectivePrompt);
-      this.assertSessionStillActive(agent);
-      if (this.autonomousTurnPhases.has(agentId)) {
-        await this.waitForAutonomousTurnSettlement(agent);
-        this.assertSessionStillActive(agent);
-      }
-      await this.checkForegroundTurnPolicy(agent, options);
-      this.assertSessionStillActive(agent);
-      if (promptStart?.admit?.() === false) throw new AgentTurnStartCanceledError();
-      pendingRun.resolveAdmission({ approved: true });
-      if (agent.provider === "claude") this.approvedClaudeSessions.add(agent.session);
+      await this.admitForegroundTurn({ agent, agentId, pendingRun, options, promptStart });
       const result = await agent.session.startTurn(effectivePrompt, toProviderRunOptions(options));
-      if (this.refusedProviderSessions.has(agent.session) || this.agents.get(agent.id) !== agent) {
-        await this.interruptSession(agent.session, agent.id);
-        this.assertSessionStillActive(agent);
-      }
+      await this.interruptRefusedTurn(agent);
       if (pendingRun.settled) {
         this.clearPendingSubmittedPrompt(options);
         throw new Error(`Agent ${agentId} run was canceled before its turn started`);
@@ -5450,18 +5449,7 @@ export class AgentManager {
       this.clearPendingSubmittedPrompt(options);
       if (error instanceof AgentTurnStartCanceledError) {
         if (!pendingRun.settled) {
-          if (options?.clientMessageId) {
-            await this.recordSubmittedPrompt(
-              agent,
-              effectivePrompt,
-              options.clientMessageId,
-              "rejected",
-              {
-                messageId: options.clientMessageId,
-                uploadedImages: options.uploadedImages,
-              },
-            );
-          }
+          await this.recordRejectedSubmittedPrompt(agent, effectivePrompt, options);
           await this.handleStreamEvent(agent, {
             type: "turn_canceled",
             provider: agent.provider,
@@ -5479,7 +5467,7 @@ export class AgentManager {
         this.runs.settleForegroundStart(pendingRun, {
           status: "failed",
           error: error.message,
-          stale: isStaleProviderSessionError(error),
+          ...(isStaleProviderSessionError(error) ? { stale: true as const } : {}),
         });
         agent.pendingReplacement = false;
         if (!agent.activeForegroundTurnId && agent.lifecycle !== "error") agent.lifecycle = "idle";
@@ -5491,63 +5479,58 @@ export class AgentManager {
       this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
       try {
         // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
-        if (options?.clientMessageId) {
-          await this.recordSubmittedPrompt(
-            agent,
-            effectivePrompt,
-            options.clientMessageId,
-            "rejected",
-            {
-              messageId: options.clientMessageId,
-              uploadedImages: options.uploadedImages,
-            },
-          );
-        }
+        await this.recordRejectedSubmittedPrompt(agent, effectivePrompt, options);
         await this.handleStreamEvent(agent, {
-          type: "turn_canceled",
+          type: "turn_failed",
           provider: agent.provider,
-          reason: "interrupted",
+          error: errorMsg,
         });
         this.finalizeForegroundTurn(agent);
+      } finally {
+        // A steer waiting on this start is released only once the run is cleared.
         this.runs.settleForegroundRun(agentId, pendingRun.token);
       }
-      return null;
-    }
-    if (pendingRun.settled) {
       throw error;
     }
-    if (isStaleProviderSessionError(error) || error instanceof TurnStartRefusal) {
-      this.runs.settleForegroundStart(pendingRun, {
-        status: "failed",
-        error: error.message,
-        ...(isStaleProviderSessionError(error) ? { stale: true as const } : {}),
-      });
-      agent.pendingReplacement = false;
-      if (!agent.activeForegroundTurnId && agent.lifecycle !== "error") agent.lifecycle = "idle";
-      this.runs.settleForegroundRun(agentId, pendingRun.token);
-      throw error;
+  }
+
+  private async admitForegroundTurn(params: {
+    agent: ActiveManagedAgent;
+    agentId: string;
+    pendingRun: PendingForegroundRun;
+    options?: AgentPromptSubmissionOptions;
+    promptStart?: ForegroundPromptStart;
+  }): Promise<void> {
+    const { agent, agentId, pendingRun, options, promptStart } = params;
+    this.assertSessionStillActive(agent);
+    if (this.autonomousTurnPhases.has(agentId)) {
+      await this.waitForAutonomousTurnSettlement(agent);
+      this.assertSessionStillActive(agent);
     }
-    agent.pendingReplacement = false;
-    const errorMsg = error instanceof Error ? error.message : "Failed to start turn";
-    this.runs.settleForegroundStart(pendingRun, { status: "failed", error: errorMsg });
-    try {
-      // A terminal rejection belongs after the submitted prompt even though no provider turn exists.
-      if (options?.clientMessageId) {
-        this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
-          messageId: options.clientMessageId,
-        });
-      }
-      await this.handleStreamEvent(agent, {
-        type: "turn_failed",
-        provider: agent.provider,
-        error: errorMsg,
-      });
-      this.finalizeForegroundTurn(agent);
-    } finally {
-      // A steer waiting on this start is released only once the run is cleared.
-      this.runs.settleForegroundRun(agentId, pendingRun.token);
+    await this.checkForegroundTurnPolicy(agent, options);
+    this.assertSessionStillActive(agent);
+    if (promptStart?.admit?.() === false) throw new AgentTurnStartCanceledError();
+    pendingRun.resolveAdmission({ approved: true });
+    if (agent.provider === "claude") this.approvedClaudeSessions.add(agent.session);
+  }
+
+  private async interruptRefusedTurn(agent: ActiveManagedAgent): Promise<void> {
+    if (this.refusedProviderSessions.has(agent.session) || this.agents.get(agent.id) !== agent) {
+      await this.interruptSession(agent.session, agent.id);
+      this.assertSessionStillActive(agent);
     }
-    throw error;
+  }
+
+  private async recordRejectedSubmittedPrompt(
+    agent: ActiveManagedAgent,
+    prompt: AgentPromptInput,
+    options?: AgentPromptSubmissionOptions,
+  ): Promise<void> {
+    if (!options?.clientMessageId) return;
+    await this.recordSubmittedPrompt(agent, prompt, options.clientMessageId, "rejected", {
+      messageId: options.clientMessageId,
+      uploadedImages: options.uploadedImages,
+    });
   }
 
   private async ensureInteractiveSession(agentId: string): Promise<ActiveManagedAgent> {
@@ -5805,24 +5788,7 @@ export class AgentManager {
     );
     const switchReservationToken = promptStart?.switchReservationToken;
     const activeAutonomousRun = this.runs.getRun(agentId)?.kind === "autonomous";
-    if (
-      existingAgent.activeForegroundTurnId ||
-      (this.runs.hasRun(agentId) && !activeAutonomousRun) ||
-      this.hasOtherProviderSwitchReservation(agentId, switchReservationToken)
-    ) {
-      this.logger.trace(
-        {
-          agentId,
-          provider: existingAgent.provider,
-          sessionId: existingAgent.persistence?.sessionId ?? undefined,
-          turnId: existingAgent.activeForegroundTurnId ?? undefined,
-          lifecycle: existingAgent.lifecycle,
-          hasTrackedRun: this.runs.hasRun(agentId),
-        },
-        "agent.manager.stream.reject",
-      );
-      throw new AgentTurnBusyError(`Agent ${agentId} already has an active run`);
-    }
+    this.assertNoActiveRunForStream(existingAgent, switchReservationToken, activeAutonomousRun);
 
     const agent = existingAgent;
     const isReplacement = agent.pendingReplacement;
@@ -5890,42 +5856,13 @@ export class AgentManager {
         { type: "turn_started", provider: agent.provider, turnId },
         { timestamp: turnStartedAt.toISOString() },
       );
-      const stagedSubmittedPromptEcho = options?.clientMessageId
-        ? pendingRun.stagedEvents.find(
-            (event): event is Extract<AgentStreamEvent, { type: "timeline" }> =>
-              event.type === "timeline" &&
-              event.item.type === "user_message" &&
-              event.item.clientMessageId === options.clientMessageId,
-          )
-        : undefined;
-      if (options?.clientMessageId) {
-        // Not awaited: the start is already settled, so awaiting would let live provider events
-        // run ahead of the staged ones below. The timeline commits writes in call order, and
-        // stream handling waits for it before publishing anything else.
-        const clientMessageId = options.clientMessageId;
-        const write = this.recordSubmittedPrompt(
-          agent,
-          effectivePrompt,
-          clientMessageId,
-          "accepted",
-          {
-            messageId: clientMessageId,
-            turnId,
-            uploadedImages: options.uploadedImages,
-            providerMessageId:
-              stagedSubmittedPromptEcho?.item.type === "user_message"
-                ? stagedSubmittedPromptEcho.item.messageId
-                : undefined,
-            providerPromptText:
-              stagedSubmittedPromptEcho?.item.type === "user_message"
-                ? stagedSubmittedPromptEcho.item.text
-                : renderProviderPromptText(effectivePrompt),
-          },
-        ).finally(() => {
-          this.pendingSubmittedPrompts.delete(clientMessageId);
-        });
-        this.trackTimelineWrite(agent.id, write);
-      }
+      const stagedSubmittedPromptEcho = this.recordAcceptedSubmittedPrompt({
+        agent,
+        pendingRun,
+        effectivePrompt,
+        turnId,
+        options,
+      });
       for (const stagedEvent of pendingRun.stagedEvents.splice(0)) {
         const isAcceptedTurnStart =
           stagedEvent.type === "turn_started" && getAgentStreamEventTurnId(stagedEvent) === turnId;
@@ -5974,6 +5911,79 @@ export class AgentManager {
     return Object.assign(streamForwarder, {
       turnAdmission: initialPendingRun?.admission ?? deferredAdmission,
     });
+  }
+
+  private assertNoActiveRunForStream(
+    existingAgent: ActiveManagedAgent,
+    switchReservationToken: string | undefined,
+    activeAutonomousRun: boolean,
+  ): void {
+    const agentId = existingAgent.id;
+    if (
+      existingAgent.activeForegroundTurnId ||
+      (this.runs.hasRun(agentId) && !activeAutonomousRun) ||
+      this.hasOtherProviderSwitchReservation(agentId, switchReservationToken)
+    ) {
+      this.logger.trace(
+        {
+          agentId,
+          provider: existingAgent.provider,
+          sessionId: existingAgent.persistence?.sessionId ?? undefined,
+          turnId: existingAgent.activeForegroundTurnId ?? undefined,
+          lifecycle: existingAgent.lifecycle,
+          hasTrackedRun: this.runs.hasRun(agentId),
+        },
+        "agent.manager.stream.reject",
+      );
+      throw new AgentTurnBusyError(`Agent ${agentId} already has an active run`);
+    }
+  }
+
+  private recordAcceptedSubmittedPrompt(params: {
+    agent: ActiveManagedAgent;
+    pendingRun: PendingForegroundRun;
+    effectivePrompt: AgentPromptInput;
+    turnId: string;
+    options?: AgentPromptSubmissionOptions;
+  }): Extract<AgentStreamEvent, { type: "timeline" }> | undefined {
+    const { agent, pendingRun, effectivePrompt, turnId, options } = params;
+    const stagedSubmittedPromptEcho = options?.clientMessageId
+      ? pendingRun.stagedEvents.find(
+          (event): event is Extract<AgentStreamEvent, { type: "timeline" }> =>
+            event.type === "timeline" &&
+            event.item.type === "user_message" &&
+            event.item.clientMessageId === options.clientMessageId,
+        )
+      : undefined;
+    if (options?.clientMessageId) {
+      // Not awaited: the start is already settled, so awaiting would let live provider events
+      // run ahead of the staged ones below. The timeline commits writes in call order, and
+      // stream handling waits for it before publishing anything else.
+      const clientMessageId = options.clientMessageId;
+      const write = this.recordSubmittedPrompt(
+        agent,
+        effectivePrompt,
+        clientMessageId,
+        "accepted",
+        {
+          messageId: clientMessageId,
+          turnId,
+          uploadedImages: options.uploadedImages,
+          providerMessageId:
+            stagedSubmittedPromptEcho?.item.type === "user_message"
+              ? stagedSubmittedPromptEcho.item.messageId
+              : undefined,
+          providerPromptText:
+            stagedSubmittedPromptEcho?.item.type === "user_message"
+              ? stagedSubmittedPromptEcho.item.text
+              : renderProviderPromptText(effectivePrompt),
+        },
+      ).finally(() => {
+        this.pendingSubmittedPrompts.delete(clientMessageId);
+      });
+      this.trackTimelineWrite(agent.id, write);
+    }
+    return stagedSubmittedPromptEcho;
   }
 
   private finalizeForegroundTurn(agent: ActiveManagedAgent, turnId?: string): void {
@@ -7475,7 +7485,6 @@ export class AgentManager {
     }
   }
 
-
   private async handleRegistrationFailure(
     error: unknown,
     registered: boolean,
@@ -7485,7 +7494,7 @@ export class AgentManager {
   ): Promise<void> {
     if (registered && error instanceof ProviderModelRefusal) {
       const active = this.agents.get(agentId);
-      if (active) this.prepareAgentForClosure(active, error.message);
+      if (active) await this.prepareAgentForClosure(active, error.message);
       await this.closeUnregisteredSession(session);
       if (previousRecord) {
         await this.registry?.upsert({
@@ -8244,8 +8253,8 @@ export class AgentManager {
       return;
     }
     if (this.agents.get(agent.id) !== agent) return;
-    this.cancelRunningProviderSubagents(agent.id);
-    const closed = this.prepareAgentForClosure(agent, refusal.message);
+    await this.cancelRunningProviderSubagents(agent.id);
+    const closed = await this.prepareAgentForClosure(agent, refusal.message);
     try {
       await this.persistSnapshot(closed);
     } catch (error) {
@@ -8962,7 +8971,9 @@ export class AgentManager {
     ) {
       const denyResponse = buildUnattendedHubPermissionDenyResponse();
       try {
-        await this.respondToPermission(agent.id, event.request.id, denyResponse);
+        // Inside event handling: respondToPermission takes the lifecycle lane and drains this
+        // very queue, so the auto-deny uses the lane-free core.
+        await this.respondToPermissionNow(agent, event.request.id, denyResponse);
         flags.shouldDispatchEvent = false;
         flags.shouldNotifyWaiters = false;
         this.logger.info(

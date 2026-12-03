@@ -281,7 +281,7 @@ describe("PromptSuggestionService", () => {
   it("generates on request for a chat opened with nothing cached", async () => {
     const harness = createHarness();
 
-    expect(harness.service.requestFor("a1")).toEqual({ accepted: true });
+    expect(await harness.service.requestFor("a1")).toEqual({ accepted: true });
     await vi.runAllTimersAsync();
     expect(harness.pending).toHaveLength(1);
 
@@ -298,7 +298,7 @@ describe("PromptSuggestionService", () => {
     harness.pending[0].resolve({ suggestions: ["open a PR"] });
     await vi.runAllTimersAsync();
 
-    expect(harness.service.requestFor("a1")).toEqual({ accepted: true });
+    expect(await harness.service.requestFor("a1")).toEqual({ accepted: true });
     await vi.runAllTimersAsync();
 
     expect(harness.pending).toHaveLength(1);
@@ -306,17 +306,17 @@ describe("PromptSuggestionService", () => {
     expect(harness.emitted[1].payload).toEqual(harness.emitted[0].payload);
   });
 
-  it("declines a request while the host has the feature off", () => {
+  it("declines a request while the host has the feature off", async () => {
     const harness = createHarness({ enabled: false });
 
-    expect(harness.service.requestFor("a1").accepted).toBe(false);
+    expect((await harness.service.requestFor("a1")).accepted).toBe(false);
     expect(harness.pending).toHaveLength(0);
   });
 
-  it("declines a request for an unknown agent", () => {
+  it("declines a request for an unknown agent", async () => {
     const harness = createHarness();
 
-    expect(harness.service.requestFor("nope").accepted).toBe(false);
+    expect((await harness.service.requestFor("nope")).accepted).toBe(false);
     expect(harness.pending).toHaveLength(0);
   });
 
@@ -329,7 +329,7 @@ describe("PromptSuggestionService", () => {
     await vi.runAllTimersAsync();
 
     harness.emitStream("a1", "turn_started");
-    expect(harness.service.requestFor("a1")).toEqual({ accepted: true });
+    expect(await harness.service.requestFor("a1")).toEqual({ accepted: true });
     await vi.runAllTimersAsync();
 
     expect(harness.pending).toHaveLength(2);
@@ -533,7 +533,7 @@ describe("PromptSuggestionService", () => {
         readWorkspaceContext: async () => WORKSPACE,
       });
 
-      expect(harness.service.requestFor("a1")).toEqual({ accepted: true });
+      expect(await harness.service.requestFor("a1")).toEqual({ accepted: true });
       await vi.advanceTimersByTimeAsync(400);
 
       expect(harness.pending).toHaveLength(1);

@@ -161,7 +161,7 @@ export class PromptSuggestionService {
    * payload is re-emitted when the conversation has not moved since; otherwise
    * this queues a generation and the usual event carries the result.
    */
-  requestFor(agentId: string): { accepted: boolean; error?: string } {
+  async requestFor(agentId: string): Promise<{ accepted: boolean; error?: string }> {
     if (!this.options.isEnabled()) {
       return { accepted: false, error: "Prompt suggestions are turned off for this host." };
     }
@@ -176,7 +176,7 @@ export class PromptSuggestionService {
     if (
       cached &&
       cacheMatchesQuestion &&
-      cached.timelineLength === this.options.agents.getTimeline(agentId).length
+      cached.timelineLength === (await this.options.agents.getTimeline(agentId)).length
     ) {
       this.options.emit({ type: "agent_prompt_suggestions", payload: cached.payload });
       return { accepted: true };
@@ -432,7 +432,7 @@ export class PromptSuggestionService {
       return;
     }
 
-    const timeline = this.options.agents.getTimeline(agentId);
+    const timeline = await this.options.agents.getTimeline(agentId);
     const timelineLengthAtBuild = timeline.length;
     const question = this.pendingQuestions.get(agentId);
     let prepared: PreparedPrompt | null;

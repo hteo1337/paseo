@@ -789,6 +789,28 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
 
 // The ghost replaces the placeholder rather than sitting on top of it, and only
 // ever shows over an empty input.
+function ghostSurfaceText(input: {
+  readOnly: boolean;
+  value: string;
+  liveValue: string;
+  textReplacement: Parameters<typeof resolveComposerSurfaceText>[1];
+  appliedKey: Parameters<typeof resolveComposerSurfaceText>[2];
+}): string {
+  if (input.readOnly) return input.value;
+  return resolveComposerSurfaceText(input.liveValue, input.textReplacement, input.appliedKey);
+}
+
+function isFocusHintVisible(
+  fullscreen: boolean,
+  state: Parameters<typeof shouldShowFocusHint>[0],
+): boolean {
+  return !fullscreen && shouldShowFocusHint(state);
+}
+
+function resolveGhostPlaceholder(placeholder: string | undefined, fallback: string): string {
+  return placeholder ?? fallback;
+}
+
 function availableGhostSuggestion(
   suggestion: GhostSuggestion | null,
   fullscreen: boolean,
@@ -2199,14 +2221,14 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
 
     const ghostPresentation = resolveGhostPresentation({
       ghostSuggestion: availableGhostSuggestion(ghostSuggestion, isFullscreen, readOnly),
-      value: readOnly
-        ? value
-        : resolveComposerSurfaceText(
-            valueRef.current,
-            textReplacement,
-            appliedTextReplacementKeyRef.current,
-          ),
-      placeholder: placeholder ?? t("composer.placeholders.fallback"),
+      value: ghostSurfaceText({
+        readOnly,
+        value,
+        liveValue: valueRef.current,
+        textReplacement,
+        appliedKey: appliedTextReplacementKeyRef.current,
+      }),
+      placeholder: resolveGhostPlaceholder(placeholder, t("composer.placeholders.fallback")),
       isCompact,
       rowWidth: ghostRowWidth,
       fontSize: FONT_SIZE.base,
@@ -2294,15 +2316,12 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             fullscreen={isFullscreen}
             compact={isCompact}
             onRenderedLinesChange={setRenderedLines}
-            focusHintVisible={
-              !isFullscreen &&
-              shouldShowFocusHint({
-                isWeb,
-                isInputFocused,
-                hasValue: hasLiveText,
-                hasGhost: Boolean(ghostPresentation.suggestion),
-              })
-            }
+            focusHintVisible={isFocusHintVisible(isFullscreen, {
+              isWeb,
+              isInputFocused,
+              hasValue: hasLiveText,
+              hasGhost: Boolean(ghostPresentation.suggestion),
+            })}
             focusInputKeys={focusInputKeys}
             focusHintLabel={t("composer.input.focusHint", {
               shortcut: focusInputKeys ? formatShortcut(focusInputKeys[0], getShortcutOs()) : "",
