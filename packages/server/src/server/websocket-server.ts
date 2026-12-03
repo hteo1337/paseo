@@ -81,6 +81,11 @@ import {
 import { NetworkTunnelService } from "./network-tunnel/index.js";
 import { asUint8Array, decodeBinaryFrame } from "@getpaseo/protocol/binary-frames/index";
 import type { TerminalActivity } from "@getpaseo/protocol/terminal-activity";
+import {
+  DEFAULT_PRINCIPAL_UPLOAD_LIMITS,
+  UploadBudget,
+  type DaemonUploadLimits,
+} from "./file-upload/upload-budget.js";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@getpaseo/protocol/websocket-message-limit";
 import {
   safeParseSkippingUnknownVariants,
@@ -229,6 +234,7 @@ interface WebSocketConnectionIdentity {
 interface WebSocketServerConfig {
   maxInflightRequests?: number;
   maxPrincipalInflightRequests?: number;
+  uploadLimits?: DaemonUploadLimits;
   allowedOrigins?: Set<string>;
   hostnames?: HostnamesConfig;
   getAllowedOrigins?: () => Set<string>;
@@ -553,6 +559,7 @@ type SessionConnection = ReconnectableSessionConnection | PluginSessionConnectio
 
 interface PrincipalInflightBudget {
   budget: InflightBudget;
+  uploads: UploadBudget;
   sessions: Set<Session>;
 }
 
@@ -736,6 +743,7 @@ export class VoiceAssistantWebSocketServer {
   private connectionLifecycle: "starting" | "accepting" | "stopping" = "accepting";
   private readonly maxInflightRequests?: number;
   private readonly maxPrincipalInflightRequests?: number;
+  private readonly uploadLimits?: DaemonUploadLimits;
   private readonly principalInflightBudgets = new Map<string, PrincipalInflightBudget>();
   private readonly advertiseDaemonStatusRpc: boolean;
   private readonly advertiseRelayConfig: boolean;
@@ -819,6 +827,7 @@ export class VoiceAssistantWebSocketServer {
     this.workspaceArchiveOperations = resolveWorkspaceArchiveOperations(workspaceArchiveOperations);
     this.maxInflightRequests = wsConfig.maxInflightRequests;
     this.maxPrincipalInflightRequests = wsConfig.maxPrincipalInflightRequests;
+    this.uploadLimits = wsConfig.uploadLimits;
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
     this.advertiseRelayConfig = wsConfig.relayConfig !== false;
     this.connectionLifecycle = wsConfig.startPaused === true ? "starting" : "accepting";
@@ -1887,18 +1896,14 @@ export class VoiceAssistantWebSocketServer {
 
   private createSocketSession(options: SocketSessionOptions): Session {
     const { principalId } = options;
-    let principal = this.principalInflightBudgets.get(principalId);
-    if (!principal) {
-      principal = {
-        budget: new InflightBudget(
-          this.maxPrincipalInflightRequests ?? DEFAULT_MAX_PRINCIPAL_INFLIGHT_REQUESTS,
-          () => this.prunePrincipalInflightBudget(principalId),
-        ),
-        sessions: new Set(),
-      };
-    }
+    const principal =
+      this.principalInflightBudgets.get(principalId) ?? this.createPrincipalBudget(principalId);
     const session = new Session({
       principalInflightBudget: principal.budget,
+      fileUploadOptions: {
+        limits: this.uploadLimits?.session,
+        principalBudget: principal.uploads,
+      },
       maxInflightRequests: this.maxInflightRequests,
       sharedInflightBudget: options.sharedInflightBudget,
       connectedHosts: this.connectedHosts,
@@ -2024,9 +2029,28 @@ export class VoiceAssistantWebSocketServer {
     return session;
   }
 
+  private createPrincipalBudget(principalId: string): PrincipalInflightBudget {
+    const onIdle = () => this.prunePrincipalInflightBudget(principalId);
+    const limits = this.uploadLimits?.principal;
+    return {
+      budget: new InflightBudget(
+        this.maxPrincipalInflightRequests ?? DEFAULT_MAX_PRINCIPAL_INFLIGHT_REQUESTS,
+        onIdle,
+      ),
+      uploads: new UploadBudget(
+        {
+          maxUploads: limits?.maxUploads ?? DEFAULT_PRINCIPAL_UPLOAD_LIMITS.maxUploads,
+          maxBufferBytes: limits?.maxBufferBytes ?? DEFAULT_PRINCIPAL_UPLOAD_LIMITS.maxBufferBytes,
+        },
+        onIdle,
+      ),
+      sessions: new Set(),
+    };
+  }
+
   private prunePrincipalInflightBudget(principalId: string): void {
     const principal = this.principalInflightBudgets.get(principalId);
-    if (principal?.sessions.size === 0 && principal.budget.idle) {
+    if (principal?.sessions.size === 0 && principal.budget.idle && principal.uploads.idle) {
       this.principalInflightBudgets.delete(principalId);
     }
   }
