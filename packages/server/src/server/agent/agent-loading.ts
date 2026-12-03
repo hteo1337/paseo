@@ -24,7 +24,9 @@ export type AgentLoaderManager = Pick<
   AgentManager,
   "createAgentFromRecord" | "getAgent" | "getRegisteredProviderIds" | "resumeAgentFromPersistence"
 > &
-  Partial<Pick<AgentManager, "waitForAgentClose" | "reconcilePendingProviderSwitch" | "beginAgentUse">>;
+  Partial<
+    Pick<AgentManager, "waitForAgentClose" | "reconcilePendingProviderSwitch" | "beginAgentUse">
+  >;
 
 export interface EnsureAgentLoadedDeps {
   useOwnerId?: string;

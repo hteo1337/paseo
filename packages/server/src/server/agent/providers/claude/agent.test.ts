@@ -936,7 +936,10 @@ describe("ClaudeAgentSession features", () => {
       metadata: { cwd: process.cwd() },
     });
     const events: AgentStreamEvent[] = [];
-    const pump = vi.spyOn(resumed as unknown as { startQueryPump: () => void }, "startQueryPump");
+    const pump = vi.spyOn(
+      resumed as unknown as { runQueryPump: (query: unknown) => Promise<void> },
+      "runQueryPump",
+    );
     const unsubscribe = resumed.subscribe((event) => events.push(event));
     await Array.fromAsync(resumed.streamHistory());
     await Promise.resolve();

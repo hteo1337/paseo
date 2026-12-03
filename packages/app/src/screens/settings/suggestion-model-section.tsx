@@ -146,7 +146,6 @@ export function SuggestionModelSection({
               disabled={isSaving}
               serverId={serverId}
               desktopPlacement="bottom-start"
-              desktopMinWidth={360}
             />
           </View>
         ) : null}

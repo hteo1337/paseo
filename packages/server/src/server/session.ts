@@ -604,7 +604,7 @@ export interface SessionOptions {
   requestPromptSuggestions?: (
     agentId: string,
     draft?: { cwd: string },
-  ) => { accepted: boolean; error?: string };
+  ) => { accepted: boolean; error?: string } | Promise<{ accepted: boolean; error?: string }>;
   workspaceAutoName: WorkspaceAutoName;
   daemonConfigStore: DaemonConfigStore;
   pluginRuntime?: {
@@ -3521,32 +3521,8 @@ export class Session {
         return this.handleAgentQueuePromoteRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
-      case "session.events.set_subscription.request": {
-        const owner = this.delivery.begin("events", undefined, async (id) => {
-          this.eventSubscriptions.delete(id);
-          this.refreshObservationProducers();
-          if (msg.events.includes("checkout_status_update"))
-            await this.reconcileWorkspaceGitObservers();
-        });
-        this.eventSubscriptions.set(owner.id, {
-          owner,
-          events: new Set(msg.events),
-          notifications: msg.notifications === true,
-        });
-        this.emitForSource(
-          {
-            type: "session.events.set_subscription.response",
-            payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
-          },
-          source,
-        );
-        this.refreshObservationProducers();
-        if (!msg.events.includes("checkout_status_update")) return undefined;
-        return this.reconcileWorkspaceGitObservers().catch(async (error) => {
-          await owner.release();
-          throw error;
-        });
-      }
+      case "session.events.set_subscription.request":
+        return this.handleEventsSetSubscription(msg, source);
       case "agent.timeline.set_subscription.request":
         return this.handleAgentTimelineSubscription(msg, source);
       case "agent.fork_context.request":
@@ -3554,6 +3530,36 @@ export class Session {
       default:
         return undefined;
     }
+  }
+
+  private handleEventsSetSubscription(
+    msg: Extract<SessionInboundMessage, { type: "session.events.set_subscription.request" }>,
+    source?: object,
+  ): Promise<void> | undefined {
+    const owner = this.delivery.begin("events", undefined, async (id) => {
+      this.eventSubscriptions.delete(id);
+      this.refreshObservationProducers();
+      if (msg.events.includes("checkout_status_update"))
+        await this.reconcileWorkspaceGitObservers();
+    });
+    this.eventSubscriptions.set(owner.id, {
+      owner,
+      events: new Set(msg.events),
+      notifications: msg.notifications === true,
+    });
+    this.emitForSource(
+      {
+        type: "session.events.set_subscription.response",
+        payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
+      },
+      source,
+    );
+    this.refreshObservationProducers();
+    if (!msg.events.includes("checkout_status_update")) return undefined;
+    return this.reconcileWorkspaceGitObservers().catch(async (error) => {
+      await owner.release();
+      throw error;
+    });
   }
 
   private dispatchHubExecutionMessage(msg: SessionInboundMessage): Promise<void> | undefined {
@@ -6066,7 +6072,7 @@ export class Session {
         respond(false, "A draft needs an absolute working directory.");
         return;
       }
-      const outcome = request(msg.agentId, { cwd: msg.draftCwd });
+      const outcome = await request(msg.agentId, { cwd: msg.draftCwd });
       respond(outcome.accepted, outcome.error);
       return;
     }
@@ -6083,7 +6089,7 @@ export class Session {
       respond(false, getErrorMessage(error));
       return;
     }
-    const outcome = request(msg.agentId);
+    const outcome = await request(msg.agentId);
     respond(outcome.accepted, outcome.error);
   }
 
@@ -6870,7 +6876,6 @@ export class Session {
       status: "done",
       statusEnteredAt: null,
       activityAt: null,
-      createdAt: workspace.createdAt,
       diffStat,
       scripts: await this.buildWorkspaceScriptPayloadSnapshot(workspace, resolvedProjectRecord),
       ...(resolvedProjectRecord

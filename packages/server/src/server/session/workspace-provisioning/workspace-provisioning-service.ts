@@ -54,6 +54,11 @@ interface CreateDirectoryWorkspaceContext {
   inheritWorktreeProject?: boolean;
 }
 
+type FindOrCreateDirectoryWorkspaceContext = Pick<
+  CreateDirectoryWorkspaceContext,
+  "background" | "callerWorkspaceId" | "inheritWorktreeProject"
+>;
+
 export interface CreateWorktreeWorkspaceInput {
   sourceCwd: string;
   projectId?: string;
@@ -80,6 +85,8 @@ export interface WorkspaceProvisioningService {
   findOrCreateWorkspaceForDirectory(
     cwd: string,
     title?: string | null,
+    candidateWorkspaceId?: string,
+    context?: FindOrCreateDirectoryWorkspaceContext,
   ): Promise<PersistedWorkspaceRecord>;
   resolveOrCreateWorkspaceIdForCreateAgent(input: ResolveOrCreateWorkspaceIdInput): Promise<string>;
   createWorkspaceForDirectory(
@@ -577,7 +584,7 @@ export function createWorkspaceProvisioningService(deps: {
     cwd: string,
     title?: string | null,
     candidateWorkspaceId?: string,
-    context?: { background?: boolean; callerWorkspaceId?: string },
+    context?: FindOrCreateDirectoryWorkspaceContext,
   ): Promise<PersistedWorkspaceRecord> {
     const normalizedCwd = resolve(cwd);
     const background = (await resolveCreationMetadata(context)).background;
@@ -616,6 +623,7 @@ export function createWorkspaceProvisioningService(deps: {
         workspaceId: candidateWorkspaceId,
         background,
         callerWorkspaceId: context?.callerWorkspaceId,
+        inheritWorktreeProject: context?.inheritWorktreeProject,
       },
       true,
     );

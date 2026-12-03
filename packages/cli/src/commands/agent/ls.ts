@@ -119,7 +119,6 @@ function toListItem(agent: AgentSnapshotPayload): AgentListItem {
     background: agent.background === true,
     labels: agent.labels,
     workspaceId: agent.workspaceId ?? null,
-    updatedAt: agent.updatedAt,
   };
 }
 

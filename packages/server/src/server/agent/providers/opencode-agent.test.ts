@@ -17,7 +17,6 @@ import {
   translateOpenCodeEvent,
 } from "./opencode-agent.js";
 import { streamSession } from "./test-utils/session-stream-adapter.js";
-import { AgentManager } from "../agent-manager.js";
 import type { AgentClient } from "../agent-sdk-types.js";
 import type { PluginLifecycle } from "../../plugins/lifecycle/index.js";
 import {
