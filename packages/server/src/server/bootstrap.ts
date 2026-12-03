@@ -1,3 +1,4 @@
+import type { DaemonUploadLimits } from "./file-upload/upload-budget.js";
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
@@ -376,6 +377,7 @@ export type DaemonLifecycleIntent =
 export interface PaseoDaemonConfig {
   maxInflightRequests?: number;
   maxPrincipalInflightRequests?: number;
+  uploadLimits?: DaemonUploadLimits;
   listen: string;
   paseoHome: string;
   daemonVersion?: string;
@@ -2093,6 +2095,7 @@ async function assemblePaseoDaemon({
                 keeperControl,
                 maxInflightRequests: config.maxInflightRequests,
                 maxPrincipalInflightRequests: config.maxPrincipalInflightRequests,
+                uploadLimits: config.uploadLimits,
               },
               workspaceAutoName,
               workspaceRuntimeStore,
