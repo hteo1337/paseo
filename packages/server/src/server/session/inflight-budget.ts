@@ -3,6 +3,14 @@ export const DEFAULT_MAX_SESSION_INFLIGHT_REQUESTS = 256;
 // shared by all local clients; healthy peaks were <=43, floods 6.5k-13k.
 export const DEFAULT_MAX_PRINCIPAL_INFLIGHT_REQUESTS = 2048;
 
+export type InflightTier = "ordinary" | "answer" | "control";
+
+// Answers get half the reserve so they cannot starve cancellation and teardown.
+export function inflightCeiling(cap: number, tier: InflightTier): number {
+  if (tier === "control") return cap * 2;
+  return tier === "answer" ? cap + Math.floor(cap / 2) : cap;
+}
+
 export class InflightBudget {
   private inflight = 0;
 
@@ -19,8 +27,8 @@ export class InflightBudget {
     return this.inflight >= this.cap;
   }
 
-  tryAcquire(allowOverflow = false): boolean {
-    if (this.inflight >= this.cap * (allowOverflow ? 2 : 1)) return false;
+  tryAcquire(tier: InflightTier = "ordinary"): boolean {
+    if (this.inflight >= inflightCeiling(this.cap, tier)) return false;
     this.inflight++;
     return true;
   }

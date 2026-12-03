@@ -4637,6 +4637,80 @@ describe("session workspace descriptors", () => {
     }
   });
 
+  test("lets permission responses use the inflight control reserve", async () => {
+    const pending = deferred<void>();
+    const respondToPermission = vi.fn(() => pending.promise);
+    const session = createSessionForTest({
+      maxInflightRequests: 2,
+      agentManager: {
+        getAgent: vi.fn(() => ({ lifecycle: "running" })),
+        clearAgentAttention: vi.fn(() => pending.promise),
+        respondToPermission,
+      },
+    });
+    const clearAttention = { type: "clear_agent_attention", agentId: "agent" } as const;
+    const requests = Array.from({ length: 3 }, () => session.handleMessage(clearAttention));
+    try {
+      expect(session.getRuntimeMetrics()).toMatchObject({ inflightRequests: 2 });
+      requests.push(
+        session.handleMessage({
+          type: "agent_permission_response",
+          agentId: "agent",
+          requestId: "perm-1",
+          response: { behavior: "allow" },
+        }),
+      );
+      expect(respondToPermission).toHaveBeenCalledTimes(1);
+      expect(session.getRuntimeMetrics().rejectedInflightRequests).toBe(1);
+    } finally {
+      pending.resolve(undefined);
+      await Promise.allSettled(requests);
+      await session.cleanup();
+    }
+  });
+
+  test("keeps part of the inflight reserve for cancellation when answers pile up", async () => {
+    const pending = deferred<void>();
+    const respondToPermission = vi.fn(() => pending.promise);
+    const cancelAgentRun = vi.fn(async () => {
+      await pending.promise;
+      return { status: "settled" };
+    });
+    const session = createSessionForTest({
+      maxInflightRequests: 2,
+      agentManager: {
+        getAgent: vi.fn(() => ({ lifecycle: "running" })),
+        hasInFlightRun: vi.fn(() => true),
+        clearAgentAttention: vi.fn(() => pending.promise),
+        respondToPermission,
+        cancelAgentRun,
+      },
+    });
+    const clearAttention = { type: "clear_agent_attention", agentId: "agent" } as const;
+    const answer = (requestId: string) =>
+      ({
+        type: "agent_permission_response",
+        agentId: "agent",
+        requestId,
+        response: { behavior: "allow" },
+      }) as const;
+    const requests = Array.from({ length: 2 }, () => session.handleMessage(clearAttention));
+    try {
+      requests.push(session.handleMessage(answer("perm-1")));
+      expect(respondToPermission).toHaveBeenCalledTimes(1);
+      requests.push(session.handleMessage(answer("perm-2")));
+      expect(respondToPermission).toHaveBeenCalledTimes(1);
+      expect(session.getRuntimeMetrics().rejectedInflightRequests).toBe(1);
+      requests.push(session.handleMessage({ type: "cancel_agent_request", agentId: "agent" }));
+      expect(cancelAgentRun).toHaveBeenCalledTimes(1);
+      expect(session.getRuntimeMetrics().rejectedInflightRequests).toBe(1);
+    } finally {
+      pending.resolve(undefined);
+      await Promise.allSettled(requests);
+      await session.cleanup();
+    }
+  });
+
   test("signals rejected requestless audio and dictation once per burst", async () => {
     const pending = deferred<void>();
     const source = {};

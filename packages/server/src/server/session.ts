@@ -47,7 +47,9 @@ import equal from "fast-deep-equal";
 import { WorkspaceSetupObservation } from "./workspace-setup-observation.js";
 import {
   DEFAULT_MAX_SESSION_INFLIGHT_REQUESTS,
+  inflightCeiling,
   type InflightBudget,
+  type InflightTier,
 } from "./session/inflight-budget.js";
 import { SessionDelivery, type OwnedSubscription } from "./session/owned-subscriptions/index.js";
 import {
@@ -583,6 +585,17 @@ const INFLIGHT_CONTROL_TYPES: ReadonlySet<SessionInboundMessage["type"]> = new S
   "workspace.script.tunnel.close.request",
   "dictation_stream_cancel",
 ]);
+
+// Answers that unblock a waiting agent get a smaller reserve than controls.
+const INFLIGHT_ANSWER_TYPES: ReadonlySet<SessionInboundMessage["type"]> = new Set([
+  "agent_permission_response",
+  "keeper.agent.answer_question.request",
+]);
+
+function inflightTier(type: SessionInboundMessage["type"]): InflightTier {
+  if (INFLIGHT_CONTROL_TYPES.has(type)) return "control";
+  return INFLIGHT_ANSWER_TYPES.has(type) ? "answer" : "ordinary";
+}
 
 type RequestlessInboundType = Exclude<
   SessionInboundMessage,
@@ -2899,15 +2912,15 @@ export class Session {
     request: InflightRequest,
     run: () => void | Promise<void>,
   ): Promise<void> {
-    const isControl = INFLIGHT_CONTROL_TYPES.has(request.message.type);
-    const cap = this.maxInflightRequests * (isControl ? 2 : 1);
+    const tier = inflightTier(request.message.type);
+    const cap = inflightCeiling(this.maxInflightRequests, tier);
     if (this.inflightRequests >= cap) {
       this.rejectInflightRequest(request, "session", cap);
       return;
     }
     const sharedAtCapacity = this.sharedInflightBudget?.atCapacity ?? false;
     const principalAtCapacity = this.principalInflightBudget?.atCapacity ?? false;
-    const acquiredBudgets = this.acquireSharedInflightBudgets(request, isControl);
+    const acquiredBudgets = this.acquireSharedInflightBudgets(request, tier);
     if (!acquiredBudgets) return;
     const previousInflight = this.inflightRequests++;
     if (this.inflightRequests > this.peakInflightRequests) {
@@ -2924,7 +2937,7 @@ export class Session {
 
   private acquireSharedInflightBudgets(
     request: InflightRequest,
-    isControl: boolean,
+    tier: InflightTier,
   ): InflightBudget[] | null {
     const acquiredBudgets: InflightBudget[] = [];
     for (const [limit, budget] of [
@@ -2932,9 +2945,9 @@ export class Session {
       ["principal", this.principalInflightBudget],
     ] as const) {
       if (!budget) continue;
-      if (!budget.tryAcquire(isControl)) {
+      if (!budget.tryAcquire(tier)) {
         for (const acquired of acquiredBudgets) acquired.release();
-        this.rejectInflightRequest(request, limit, budget.cap * (isControl ? 2 : 1));
+        this.rejectInflightRequest(request, limit, inflightCeiling(budget.cap, tier));
         return null;
       }
       acquiredBudgets.push(budget);
