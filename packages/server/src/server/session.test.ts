@@ -4553,6 +4553,89 @@ describe("session workspace descriptors", () => {
     }
   });
 
+  test("signals rejected requestless audio and dictation once per burst", async () => {
+    const pending = deferred<void>();
+    const source = {};
+    const targetedMessages: Array<{ source: object; message: SessionOutboundMessage }> = [];
+    const session = createSessionForTest({
+      maxInflightRequests: 4,
+      targetedMessages,
+      agentManager: {
+        getAgent: vi.fn(() => ({ lifecycle: "running" })),
+        clearAgentAttention: vi.fn(() => pending.promise),
+      },
+    });
+    session.updateClientCapabilities({ owned_subscriptions: true }, source);
+    const requests = Array.from({ length: 4 }, () =>
+      session.handleMessage({ type: "clear_agent_attention", agentId: "agent" }),
+    );
+
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      expect(session.getRuntimeMetrics().inflightRequests).toBe(4);
+      const audio = { audio: "AA==", format: "audio/pcm;rate=16000;bits=16" };
+      const voiceChunk = { type: "voice_audio_chunk", ...audio, isLast: false } as const;
+      for (const seq of [0, 1]) {
+        await session.handleMessage(voiceChunk, source);
+        await session.handleMessage(
+          { type: "dictation_stream_chunk", dictationId: "dictation", seq, ...audio },
+          source,
+        );
+      }
+
+      await session.handleMessage(
+        {
+          type: "terminal_input",
+          terminalId: "terminal",
+          message: { type: "input", data: "x" },
+        },
+        source,
+      );
+      const rpcErrors = () =>
+        targetedMessages.filter(({ message }) => message.type === "rpc_error");
+      const voiceNotice = {
+        source,
+        message: {
+          payload: {
+            requestId: "resource_limit:voice_audio_chunk",
+            requestType: "voice_audio_chunk",
+            code: "resource_limit",
+          },
+        },
+      };
+      const terminalNotice = {
+        source,
+        message: {
+          payload: {
+            requestId: "resource_limit:terminal_input",
+            requestType: "terminal_input",
+            code: "resource_limit",
+          },
+        },
+      };
+      expect.soft(rpcErrors()).toMatchObject([voiceNotice, terminalNotice]);
+      expect
+        .soft(targetedMessages.filter(({ message }) => message.type === "dictation_stream_error"))
+        .toMatchObject([
+          {
+            source,
+            message: {
+              payload: { dictationId: "dictation", reasonCode: "resource_limit", retryable: true },
+            },
+          },
+        ]);
+
+      vi.setSystemTime(Date.now() + 1001);
+      await session.handleMessage(voiceChunk, source);
+      expect(rpcErrors()).toMatchObject([voiceNotice, terminalNotice, voiceNotice]);
+    } finally {
+      vi.useRealTimers();
+      pending.resolve(undefined);
+      await Promise.allSettled(requests);
+      await session.cleanup();
+    }
+  });
+
   test("fetch_workspaces_request includes project placement for a GitHub-backed workspace", async ({
     onTestFinished,
   }) => {
