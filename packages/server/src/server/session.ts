@@ -5861,7 +5861,7 @@ export class Session {
         if (createdWorktree?.workspace.workspaceId === workspaceId) {
           return { workspaceId, cwd: createdWorktree.workspace.cwd };
         }
-        const workspace = await this.workspaceRegistry.get(workspaceId);
+        const workspace = await this.workspaceProvisioning.claimWorkspaceForUse(workspaceId);
         if (!workspace || workspace.archivedAt) {
           throw new Error(`Workspace ${workspaceId} not found`);
         }
