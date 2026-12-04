@@ -1593,7 +1593,7 @@ test("create-agent keeps a workspace reused during a failed provider import", as
 });
 
 test.each(["missing", "archived"] as const)(
-  "runInImportWorkspace retains its %s project after an untargeted import fails",
+  "runInImportWorkspace restores its %s project after an untargeted import fails",
   async (state) => {
     const cwd = path.join(tmpDir, `failed-import-${state}`);
     mkdirSync(cwd);
@@ -1610,18 +1610,8 @@ test.each(["missing", "archived"] as const)(
       }),
     ).rejects.toThrow("provider session is unavailable");
 
-    const workspaces = await workspaceRegistry.listAll();
-    const projects = await projectRegistry.list();
-    const activeProjects = projects.filter((project) => !project.archivedAt);
-    expect(workspaces).toHaveLength(1);
-    expect(activeProjects).toHaveLength(1);
-    expect(workspaces[0]?.projectId).toBe(activeProjects[0]?.projectId);
-    expect(workspaces[0]?.archivedAt).toBeNull();
-    if (previousProject) {
-      expect(projects.find((project) => project.projectId === previousProject.projectId)).toEqual(
-        previousProject,
-      );
-    }
+    expect(await workspaceRegistry.listAll()).toEqual([]);
+    expect(await projectRegistry.list()).toEqual(previousProject ? [previousProject] : []);
   },
 );
 
