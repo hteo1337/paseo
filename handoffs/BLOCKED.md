@@ -6,8 +6,8 @@ Fleet commit `8eff982` on M4, branch `fix/th1-3194-fleet-keeper-wiring`, worktre
 
 The retained adapter now holds the asking session's boot and incarnation, sends with the guarded keeper send and calls `markAccepted` only on the exact `delivered` receipt. Still missing in Fleet, all outside this stage:
 
-- `fleet.retained_reply_journal` does not persist the keeper identity (two columns, a migration), so a real restart loses it and the reply stays refused or unknown.
-- The journal accepts only `claude` owners, while only Codex returns the ID natively.
+- Resolved in Fleet `32e20a8`: the journal persists the keeper identity (three columns in the draft SQL) and accepts `codex` owners.
+- The journal SQL is a review-only draft; the table is installed in no database.
 - No dispatch permit and no authority verifier exist, so nothing calls the adapter outside the fixture.
 
 ## 2. Native signal missing, per provider
