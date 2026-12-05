@@ -1,17 +1,14 @@
 # TH1-3194 blockers
 
-## 1. Fleet side not wired (another writer owns that worktree)
+## 1. Fleet side wired at adapter level only
 
-Candidate `e215b09a0e3585f1294519590b6cce33f3758a21` is on M4 only, in `~/Work/fleet-same-session-dev112-Gzd1OmBD/worktree`, branch `fix/th1-3194-fleet-same-session-closed`, clean and on no remote. This session did not write there.
+Fleet commit `8eff982` on M4, branch `fix/th1-3194-fleet-keeper-wiring`, worktree `~/.paseo/worktrees/th1-3194-fleet-keeper-wiring`, from `9862cf0`. The Fleet repository has no remote on M4, so the commit is local. Another writer owns `~/Work/fleet-same-session-dev112-Gzd1OmBD/worktree` (branch `fix/th1-3194-fleet-same-session-closed`, last commit `9862cf0`); it was not written.
 
-Gap: Fleet sends the reply with `sdk.sendAgentMessage(agentId, answer, { messageId })` (`packages/worker/src/retained-clarification.ts:524`), the ordinary send. The daemon proof attaches only to a guarded keeper send, so that path never gets a receipt.
+The retained adapter now holds the asking session's boot and incarnation, sends with the guarded keeper send and calls `markAccepted` only on the exact `delivered` receipt. Still missing in Fleet, all outside this stage:
 
-Wiring for the Fleet writer:
-
-- Send with `keeper.agent.send_message.request`, `idempotencyKey` = the attempt's stable `messageId`.
-- Call `markAccepted` (`retained-clarification.ts:114`, `retained-reply-journal.ts:524`) only when `keeper.agent.get_send_receipt.request` answers `delivered` and `proof.sessionIncarnation` equals the incarnation of the session that asked.
-- Every other status keeps the journal's `unknown`. After restart call the receipt lookup, never the send.
-- The candidate's supports gate is exact 0.18.1; this daemon patch is on 0.19.1.
+- `fleet.retained_reply_journal` does not persist the keeper identity (two columns, a migration), so a real restart loses it and the reply stays refused or unknown.
+- The journal accepts only `claude` owners, while only Codex returns the ID natively.
+- No dispatch permit and no authority verifier exist, so nothing calls the adapter outside the fixture.
 
 ## 2. Native signal missing, per provider
 
