@@ -1,10 +1,17 @@
 # TH1-3194 blockers
 
-## 1. Fleet candidate `e215b09` not found
+## 1. Fleet side not wired (another writer owns that worktree)
 
-The retained-journal commit could not be resolved, so the Fleet side is not wired. Searched: every git checkout under the M5 home, the Studio checkouts, `git fetch --all` in fleet-orchestrator, and the GitHub API for the hteo1337 repos. M4 was not checked. Needed: the repository and branch that hold `e215b09`.
+Candidate `e215b09a0e3585f1294519590b6cce33f3758a21` is on M4 only, in `~/Work/fleet-same-session-dev112-Gzd1OmBD/worktree`, branch `fix/th1-3194-fleet-same-session-closed`, clean and on no remote. This session did not write there.
 
-Fleet contract once found: mark a reply `delivered` only when `keeper.agent.get_send_receipt.request` answers `delivered` and `proof.sessionIncarnation` equals the incarnation of the session that asked. Every other status is `unknown`.
+Gap: Fleet sends the reply with `sdk.sendAgentMessage(agentId, answer, { messageId })` (`packages/worker/src/retained-clarification.ts:524`), the ordinary send. The daemon proof attaches only to a guarded keeper send, so that path never gets a receipt.
+
+Wiring for the Fleet writer:
+
+- Send with `keeper.agent.send_message.request`, `idempotencyKey` = the attempt's stable `messageId`.
+- Call `markAccepted` (`retained-clarification.ts:114`, `retained-reply-journal.ts:524`) only when `keeper.agent.get_send_receipt.request` answers `delivered` and `proof.sessionIncarnation` equals the incarnation of the session that asked.
+- Every other status keeps the journal's `unknown`. After restart call the receipt lookup, never the send.
+- The candidate's supports gate is exact 0.18.1; this daemon patch is on 0.19.1.
 
 ## 2. Native signal missing, per provider
 
