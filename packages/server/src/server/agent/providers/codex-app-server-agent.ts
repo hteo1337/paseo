@@ -4797,6 +4797,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     const params: Record<string, unknown> = {
       threadId: this.currentThreadId,
       input,
+      // Codex returns this as the user item clientId, the only native delivery echo.
+      ...(options?.clientMessageId ? { clientUserMessageId: options.clientMessageId } : {}),
     };
     const { approvalPolicy, sandboxPolicyType } = this.applyTurnWorkflowPolicy(params, preset);
 
