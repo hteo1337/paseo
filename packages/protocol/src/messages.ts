@@ -1779,6 +1779,13 @@ export const KeeperGetPendingRequestRequestSchema = z.object({
   expectedPermissionGeneration: z.number().int().nonnegative(),
 });
 
+export const KeeperGetSendReceiptRequestSchema = z.object({
+  type: z.literal("keeper.agent.get_send_receipt.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  idempotencyKey: z.string().min(1).max(200),
+});
+
 export const KeeperReadEventsRequestSchema = z.object({
   type: z.literal("keeper.events.read.request"),
   requestId: z.string(),
@@ -4044,6 +4051,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   KeeperSendMessageRequestSchema,
   KeeperAnswerQuestionRequestSchema,
   KeeperGetPendingRequestRequestSchema,
+  KeeperGetSendReceiptRequestSchema,
   KeeperReadEventsRequestSchema,
   WaitForFinishRequestSchema,
   DaemonGetStatusRequestSchema,
@@ -6298,6 +6306,38 @@ export const KeeperEventSchema = z.object({
   sendKey: z.string().nullable().optional(),
   /** answer.rejected only; sha256 of the scoped answer idempotency key. */
   answerKey: z.string().nullable().optional(),
+  /** send.delivered only: the provider's ids for the echoed message and its session. */
+  providerMessageId: z.string().nullable().optional(),
+  providerSessionId: z.string().nullable().optional(),
+});
+
+export const KeeperGetSendReceiptResponseSchema = z.object({
+  type: z.literal("keeper.agent.get_send_receipt.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    idempotencyKey: z.string(),
+    sendKey: z.string(),
+    bootId: z.string(),
+    /** none | pending | accepted | delivered | ambiguous | unknown. Only "delivered" is proof. */
+    status: z.string(),
+    delivery: z.string().nullable(),
+    admission: z.object({ bootId: z.string(), sessionIncarnation: z.string() }).nullable(),
+    proof: z
+      .object({
+        bootId: z.string(),
+        sessionIncarnation: z.string(),
+        providerSessionId: z.string().nullable(),
+        providerMessageId: z.string(),
+        providerTurnId: z.string().nullable(),
+        turnId: z.string(),
+        observedAt: z.string(),
+      })
+      .nullable(),
+    /** "session_mismatch", "conflicting_echo", "disabled" or null. */
+    reason: z.string().nullable(),
+    error: z.string().nullable(),
+  }),
 });
 
 export const KeeperReadEventsResponseSchema = z.object({
@@ -8689,6 +8729,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   KeeperSendMessageResponseSchema,
   KeeperAnswerQuestionResponseSchema,
   KeeperGetPendingRequestResponseSchema,
+  KeeperGetSendReceiptResponseSchema,
   KeeperReadEventsResponseSchema,
   SetVoiceModeResponseMessageSchema,
   DaemonGetStatusResponseSchema,
@@ -9073,6 +9114,8 @@ export type KeeperAnswerQuestionRequest = z.infer<typeof KeeperAnswerQuestionReq
 export type KeeperAnswerQuestionResponse = z.infer<typeof KeeperAnswerQuestionResponseSchema>;
 export type KeeperGetPendingRequestRequest = z.infer<typeof KeeperGetPendingRequestRequestSchema>;
 export type KeeperReadEventsRequest = z.infer<typeof KeeperReadEventsRequestSchema>;
+export type KeeperGetSendReceiptRequest = z.infer<typeof KeeperGetSendReceiptRequestSchema>;
+export type KeeperGetSendReceiptResponse = z.infer<typeof KeeperGetSendReceiptResponseSchema>;
 export type KeeperEvent = z.infer<typeof KeeperEventSchema>;
 export type KeeperStateSummary = z.infer<typeof KeeperStateSummarySchema>;
 export type KeeperSendMessageResponse = z.infer<typeof KeeperSendMessageResponseSchema>;

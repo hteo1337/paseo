@@ -184,6 +184,25 @@ export class ControllableSession implements AgentSession {
     this.emit({ type: "permission_requested", provider: this.provider, request: full });
   }
 
+  /** Test control: the provider's native echo of a submitted prompt. */
+  echoUserMessage(echo: {
+    clientMessageId: string;
+    messageId?: string;
+    turnId?: string;
+    text?: string;
+    /** False imitates an adapter that attaches the client id from its own bookkeeping. */
+    native?: boolean;
+  }): void {
+    const { turnId, text = "", native = true, ...ids } = echo;
+    this.emit({
+      type: "timeline",
+      provider: this.provider,
+      ...(turnId ? { turnId } : {}),
+      ...(native ? { nativeEcho: { providerTurnId: `native-${turnId ?? "pending"}` } } : {}),
+      item: { type: "user_message", text, ...ids },
+    });
+  }
+
   completeTurn(): void {
     const turnId = this.activeTurnId ?? undefined;
     this.activeTurnId = null;

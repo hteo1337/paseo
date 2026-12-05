@@ -22,7 +22,39 @@ const ReceiptSchema = z.object({
     .optional(),
   state: z.enum(["pending", "completed"]),
   delivery: z.string().nullable(),
+  proof: z
+    .object({
+      bootId: z.string(),
+      sessionIncarnation: z.string(),
+      providerSessionId: z.string().nullable(),
+      providerMessageId: z.string(),
+      providerTurnId: z.string().nullable(),
+      turnId: z.string(),
+      observedAt: z.string(),
+    })
+    .optional(),
+  /** Set once an echo contradicted the admission or an earlier proof; never cleared. */
+  ambiguity: z.enum(["session_mismatch", "conflicting_echo"]).optional(),
 });
+
+export type Receipt = z.infer<typeof ReceiptSchema>;
+export type DeliveryProof = NonNullable<Receipt["proof"]>;
+
+export interface EchoIdentity {
+  bootId: string;
+  sessionIncarnation: string | null;
+  providerSessionId: string | null;
+  providerMessageId: string | null;
+  providerTurnId: string | null;
+  turnId: string | null;
+}
+
+export type EchoOutcome =
+  | { kind: "none" | "unchanged" }
+  | { kind: "delivered"; proof: DeliveryProof }
+  | { kind: "ambiguous"; reason: NonNullable<Receipt["ambiguity"]> };
+
+export type ReceiptStatus = "none" | "pending" | "accepted" | "delivered" | "ambiguous" | "unknown";
 
 export type ReceiptOutcome =
   | { kind: "none" }
@@ -52,7 +84,7 @@ export class KeeperSendReceipts {
   }
 
   async lookup(agentId: string, key: string, fingerprint: string): Promise<ReceiptOutcome> {
-    let receipt: z.infer<typeof ReceiptSchema> | null;
+    let receipt: Receipt | null;
     try {
       receipt = await this.read(agentId, key);
     } catch {
@@ -100,11 +132,68 @@ export class KeeperSendReceipts {
     });
   }
 
+  /**
+   * Binds a native echo to the receipt. Only an echo from the admitted boot and session with a
+   * provider message id and a turn id is proof; a contradicting one makes the receipt ambiguous.
+   */
+  async attachEcho(agentId: string, key: string, echo: EchoIdentity): Promise<EchoOutcome> {
+    const receipt = await this.read(agentId, key);
+    if (!receipt) return { kind: "none" };
+    if (receipt.ambiguity) return { kind: "unchanged" };
+    const admitted =
+      receipt.admission?.bootId === echo.bootId &&
+      receipt.admission.sessionIncarnation === echo.sessionIncarnation;
+    const mark = async (reason: NonNullable<Receipt["ambiguity"]>): Promise<EchoOutcome> => {
+      await writeJsonFileAtomic(this.file(agentId, key), { ...receipt, ambiguity: reason });
+      return { kind: "ambiguous", reason };
+    };
+    if (receipt.proof) {
+      if (!admitted) return { kind: "unchanged" };
+      const sameMessage =
+        (echo.providerMessageId ?? receipt.proof.providerMessageId) ===
+        receipt.proof.providerMessageId;
+      const sameTurn = (echo.turnId ?? receipt.proof.turnId) === receipt.proof.turnId;
+      return sameMessage && sameTurn ? { kind: "unchanged" } : mark("conflicting_echo");
+    }
+    if (!admitted) return mark("session_mismatch");
+    if (!echo.providerMessageId || !echo.turnId || !echo.sessionIncarnation) {
+      return { kind: "unchanged" };
+    }
+    const proof: DeliveryProof = {
+      bootId: echo.bootId,
+      sessionIncarnation: echo.sessionIncarnation,
+      providerSessionId: echo.providerSessionId,
+      providerMessageId: echo.providerMessageId,
+      providerTurnId: echo.providerTurnId,
+      turnId: echo.turnId,
+      observedAt: new Date().toISOString(),
+    };
+    await writeJsonFileAtomic(this.file(agentId, key), { ...receipt, proof });
+    return { kind: "delivered", proof };
+  }
+
+  /** Read-only view for reconciling after a restart; it never reserves, so it cannot cause a send. */
+  async inspect(
+    agentId: string,
+    key: string,
+  ): Promise<{ status: ReceiptStatus; receipt: Receipt | null }> {
+    let receipt: Receipt | null;
+    try {
+      receipt = await this.read(agentId, key);
+    } catch {
+      return { status: "unknown", receipt: null };
+    }
+    if (!receipt) return { status: "none", receipt };
+    if (receipt.ambiguity) return { status: "ambiguous", receipt };
+    if (receipt.proof) return { status: "delivered", receipt };
+    return { status: receipt.state === "completed" ? "accepted" : "pending", receipt };
+  }
+
   private file(agentId: string, key: string): string {
     return path.join(this.directory, `${digest(agentId, key)}.json`);
   }
 
-  private async read(agentId: string, key: string): Promise<z.infer<typeof ReceiptSchema> | null> {
+  private async read(agentId: string, key: string): Promise<Receipt | null> {
     try {
       return ReceiptSchema.parse(JSON.parse(await readFile(this.file(agentId, key), "utf8")));
     } catch (error) {

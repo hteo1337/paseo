@@ -12,13 +12,14 @@ toggle. When on, `server_info.features.keeperControl` is `true`. When off, every
 
 ## RPCs
 
-| Request                                    | Permission        | Purpose                                                |
-| ------------------------------------------ | ----------------- | ------------------------------------------------------ |
-| `keeper.agent.get_snapshot.request`        | `workspace.read`  | Incarnation, generation, pending ids and kinds, cursor |
-| `keeper.agent.send_message.request`        | `workspace.write` | Guarded send                                           |
-| `keeper.agent.answer_question.request`     | `workspace.write` | Guarded answer of one AskUserQuestion gate             |
-| `keeper.agent.get_pending_request.request` | `workspace.write` | Bounded detail of one pending permission or question   |
-| `keeper.events.read.request`               | `workspace.read`  | Cursor read of the event feed, optional long-poll      |
+| Request                                    | Permission        | Purpose                                                 |
+| ------------------------------------------ | ----------------- | ------------------------------------------------------- |
+| `keeper.agent.get_snapshot.request`        | `workspace.read`  | Incarnation, generation, pending ids and kinds, cursor  |
+| `keeper.agent.send_message.request`        | `workspace.write` | Guarded send                                            |
+| `keeper.agent.answer_question.request`     | `workspace.write` | Guarded answer of one AskUserQuestion gate              |
+| `keeper.agent.get_pending_request.request` | `workspace.write` | Bounded detail of one pending permission or question    |
+| `keeper.agent.get_send_receipt.request`    | `workspace.read`  | Read-only delivery status and proof of one guarded send |
+| `keeper.events.read.request`               | `workspace.read`  | Cursor read of the event feed, optional long-poll       |
 
 All take the full agent ID; prefixes and titles are never resolved.
 
@@ -86,6 +87,38 @@ because the pending receipt is still on disk. A provider error after the start w
 a message the provider did not accept is rejected. Completion is observed through `turn.completed`
 events.
 
+## Delivery proof
+
+`accepted` is not delivery. A guarded send is proven delivered only when the provider's native
+`user_message` echo for `keeper:<idempotencyKey>` arrives live from the boot and session incarnation
+recorded in the receipt and carries both a provider message ID and a turn ID. The daemon then stores
+`proof` (`bootId`, `sessionIncarnation`, `providerSessionId`, `providerMessageId`, `providerTurnId`,
+`turnId`, `observedAt`) in the receipt and writes a durable `send.delivered` event with the hashed
+`sendKey` and the same IDs. Neither carries message text. A steer result, a history replay and the
+timeline are not proof.
+
+An echo is native only when the provider's payload returned the client message ID, which the adapter
+marks with `nativeEcho` on the timeline event. Codex does this when the thread item carries
+`clientUserMessageId`. Claude, ACP, OpenCode, OMP and Pi attach the ID from the adapter's own pending
+submission, so their sends stay `accepted` and are never reported `delivered`.
+
+`keeper.agent.get_send_receipt.request` takes the agent ID and idempotency key and answers `status`:
+
+| Status      | Meaning                                                                        |
+| ----------- | ------------------------------------------------------------------------------ |
+| `none`      | No receipt: never admitted, or rejected and released                           |
+| `pending`   | Admitted, acknowledgement lost; never resent                                   |
+| `accepted`  | Provider accepted the start or steer; no echo proof yet                        |
+| `delivered` | Exact proof stored; compare `proof.sessionIncarnation` with the asking session |
+| `ambiguous` | An echo contradicted the admission (`session_mismatch`) or an earlier proof    |
+| `unknown`   | The receipt cannot be read                                                     |
+
+The lookup never reserves and never calls the provider, so a restarted consumer can reconcile with it
+instead of retrying the send. Everything except `delivered` means "unknown": do not resend, do not
+start another agent. `ambiguous` is final and also writes `send.delivery_ambiguous`. A proof can
+attach to a `pending` receipt; the send retry for that key still answers `outcome_unknown`. An echo
+that arrives after a daemon restart carries a new boot ID and is never proof.
+
 ## Dedupe and retries
 
 `idempotencyKey` is scoped to the agent; the fingerprint covers `text` and `onActiveTurn` only, so a
@@ -98,7 +131,7 @@ serialized in-process. A retry never sends twice.
 ## Event feed
 
 `keeper.events.read.request` returns events in `seq` order with cursor `<epoch>.<seq>`. Categories:
-`lifecycle`, `turn_complete`, `question`, `permission`. Each carries event ID, seq, timestamp, agent ID,
+`lifecycle`, `turn_complete`, `question`, `permission`, `send`. Each carries event ID, seq, timestamp, agent ID,
 boot ID, session incarnation, permission generation, request ID and turn ID where they apply.
 
 The feed carries no question text, tool input or credentials. Read those through

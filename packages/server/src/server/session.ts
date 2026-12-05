@@ -3798,6 +3798,9 @@ export class Session {
     msg: SessionInboundMessage,
     source?: object,
   ): Promise<void> | undefined {
+    // Keeper RPCs are claimed by their own dispatcher, which answers undefined for anything else.
+    const keeper = dispatchKeeperMessage(this.keeperControl, msg, (out) => this.emit(out));
+    if (keeper) return keeper;
     switch (msg.type) {
       case "fetch_agent_timeline_request":
         return this.handleFetchAgentTimelineRequest(msg, source);
@@ -3805,12 +3808,6 @@ export class Session {
         return this.handleAgentTimelineAppendRequest(msg);
       case "agent.timeline.search.request":
         return this.handleAgentTimelineSearchRequest(msg, source);
-      case "keeper.agent.get_snapshot.request":
-      case "keeper.agent.send_message.request":
-      case "keeper.agent.answer_question.request":
-      case "keeper.agent.get_pending_request.request":
-      case "keeper.events.read.request":
-        return dispatchKeeperMessage(this.keeperControl, msg, (out) => this.emit(out));
       case "agent.timeline.list_prompts.request":
         return this.handleAgentTimelineListPromptsRequest(msg, source);
       case "agent.provider_subagents.list.request":

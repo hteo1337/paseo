@@ -491,6 +491,8 @@ export type AgentStreamEvent =
       item: AgentTimelineItem;
       provider: AgentProvider;
       turnId?: string;
+      /** Set only when the provider's own payload returned the client message id of the item. */
+      nativeEcho?: { providerTurnId?: string };
       timestamp?: string;
       turnMetrics?: AgentMetric[];
     }

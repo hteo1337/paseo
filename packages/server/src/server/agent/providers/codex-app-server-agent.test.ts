@@ -803,7 +803,7 @@ function hasBackgroundListRequest(appServer: FakeCodexAppServer, threadId: strin
 
 function emitCodexUserMessage(
   appServer: FakeCodexAppServer,
-  input: { id: string; text: string; threadId?: string; turnId?: string },
+  input: { id: string; text: string; threadId?: string; turnId?: string; clientId?: string },
 ): void {
   appServer.child.stdout.write(
     `${JSON.stringify({
@@ -814,6 +814,7 @@ function emitCodexUserMessage(
         item: {
           type: "userMessage",
           id: input.id,
+          ...(input.clientId ? { clientUserMessageId: input.clientId } : {}),
           content: [{ type: "text", text: input.text }],
         },
       },
@@ -3644,6 +3645,19 @@ describe("Codex app-server provider", () => {
         messageId: "codex-message",
         clientMessageId: "client-message",
       },
+    });
+    // Codex did not return the client id here, so the match is this session's own guess.
+    expect(await userMessage).not.toHaveProperty("nativeEcho");
+    const returned = waitForNextTimelineItem(session, "user_message");
+    emitCodexUserMessage(appServer, {
+      id: "codex-message-2",
+      text: "and this",
+      turnId: "turn-1",
+      clientId: "returned-by-codex",
+    });
+    await expect(returned).resolves.toMatchObject({
+      item: { messageId: "codex-message-2", clientMessageId: "returned-by-codex" },
+      nativeEcho: { providerTurnId: "turn-1" },
     });
     // The first turn of a new thread also reports the thread, now that Codex has saved it.
     expect(events.slice(0, 3).map((event) => event.type)).toEqual([

@@ -86,6 +86,30 @@ export function dispatchKeeperMessage(
             };
         emit({ type: "keeper.agent.get_pending_request.response", payload });
       })();
+    case "keeper.agent.get_send_receipt.request":
+      return (async () => {
+        const off = (reason: string | null, error: string | null) => ({
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          idempotencyKey: msg.idempotencyKey,
+          sendKey: "",
+          bootId: "",
+          status: "unknown",
+          delivery: null,
+          admission: null,
+          proof: null,
+          reason,
+          error,
+        });
+        const payload = control?.enabled
+          ? await control
+              .sendReceipt(msg)
+              .catch((error: unknown) =>
+                off(null, error instanceof Error ? error.message : String(error)),
+              )
+          : off("disabled", null);
+        emit({ type: "keeper.agent.get_send_receipt.response", payload });
+      })();
     case "keeper.events.read.request":
       return (async () => {
         const page = control?.enabled
