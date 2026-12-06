@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { KEEPER_CLIENT_MESSAGE_PREFIX } from "../client-message-id.js";
 import type { Logger } from "pino";
 import type {
   KeeperEvent,
@@ -5,6 +7,8 @@ import type {
   KeeperAnswerQuestionResponse,
   KeeperGetPendingRequestRequest,
   KeeperGetPendingRequestResponse,
+  KeeperGetSendReceiptRequest,
+  KeeperGetSendReceiptResponse,
   KeeperGetSnapshotResponse,
   KeeperReadEventsResponse,
   KeeperSendMessageRequest,
@@ -16,6 +20,7 @@ import {
   type AgentControlState,
   type AgentManager,
   type AgentManagerEvent,
+  type SubmittedPromptEcho,
 } from "../agent/agent-manager.js";
 import type { AgentStorage } from "../agent/agent-storage.js";
 import type { PermissionChange } from "../agent/tracked-permission-map.js";
@@ -34,6 +39,7 @@ const DETAIL_INPUT_LIMIT = 8_000;
 const DETAIL_TEXT_LIMIT = 2_000;
 const DEFAULT_EVENT_LIMIT = 100;
 const START_TIMEOUT_MS = 60_000;
+const KEEPER_MESSAGE_PREFIX = KEEPER_CLIENT_MESSAGE_PREFIX;
 
 type SendPayload = KeeperSendMessageResponse["payload"];
 type AnswerPayload = KeeperAnswerQuestionResponse["payload"];
@@ -65,9 +71,11 @@ export class KeeperControl {
     const offEvents = manager.subscribe((event) => this.onManagerEvent(event), {
       replayState: false,
     });
+    const offEchoes = manager.subscribeSubmittedPromptEchoes((echo) => this.onPromptEcho(echo));
     this.stop = () => {
       offPermissions();
       offEvents();
+      offEchoes();
     };
     return this.stop;
   }
@@ -361,6 +369,7 @@ export class KeeperControl {
     let admitted;
     const matched: { state: AgentControlState | null } = { state: null };
     const held: { outcome: ReceiptOutcome | null } = { outcome: null };
+    const nonce = randomUUID();
     try {
       admitted = await agentManager.admitGuarded(
         req.agentId,
@@ -374,6 +383,7 @@ export class KeeperControl {
               bootId: this.bootId,
               sessionIncarnation: seen.sessionIncarnation,
               permissionGeneration: seen.permissionGeneration,
+              nonce,
             });
             if (outcome.kind !== "none") {
               held.outcome = outcome;
@@ -388,7 +398,9 @@ export class KeeperControl {
         },
         async (context) => {
           matched.state = context.state;
-          const options = { clientMessageId: `keeper:${req.idempotencyKey}` };
+          const options = {
+            clientMessageId: `${KEEPER_MESSAGE_PREFIX}${nonce}:${req.idempotencyKey}`,
+          };
           if (context.state.hasActiveTurn) {
             if (req.onActiveTurn === "reject") throw new AdmissionRefused("turn_active");
             // Steering keeps the current turn: acknowledge the provider's accepted
@@ -430,6 +442,7 @@ export class KeeperControl {
         bootId: this.bootId,
         sessionIncarnation: matchedState.sessionIncarnation,
         permissionGeneration: matchedState.permissionGeneration,
+        nonce,
       });
     } catch (error) {
       // The provider may have the message; the pending receipt makes every retry report that.
@@ -440,6 +453,71 @@ export class KeeperControl {
       delivery: admitted.value,
       current: current ? summarize(current) : null,
     });
+  }
+
+  /** Queued behind the send it echoes, so the stream never waits on receipt I/O. */
+  private onPromptEcho(echo: SubmittedPromptEcho): void {
+    // An id the adapter attached from its own bookkeeping says nothing about the provider.
+    if (!echo.native || echo.fromHistory) return;
+    if (!echo.clientMessageId.startsWith(KEEPER_MESSAGE_PREFIX)) return;
+    const rest = echo.clientMessageId.slice(KEEPER_MESSAGE_PREFIX.length);
+    const split = rest.indexOf(":");
+    if (split <= 0) return;
+    const nonce = rest.slice(0, split);
+    const key = rest.slice(split + 1);
+    const { receipts, outbox, logger } = this.deps;
+    const bootId = this.bootId;
+    void receipts
+      .serialize(echo.agentId, key, async () => {
+        const outcome = await receipts.attachEcho(echo.agentId, key, { ...echo, bootId, nonce });
+        if (outcome.kind !== "delivered" && outcome.kind !== "ambiguous") return;
+        const delivered = outcome.kind === "delivered";
+        outbox.append({
+          category: "send",
+          type: delivered ? "send.delivered" : "send.delivery_ambiguous",
+          agentId: echo.agentId,
+          bootId,
+          sessionIncarnation: echo.sessionIncarnation,
+          permissionGeneration: null,
+          permissionRequestId: null,
+          turnId: echo.turnId,
+          lifecycle: null,
+          reason: delivered ? null : outcome.reason,
+          sendKey: sendKey(echo.agentId, key),
+          providerMessageId: echo.providerMessageId,
+          providerSessionId: echo.providerSessionId,
+        });
+        await outbox.flush();
+      })
+      .catch((error: unknown) => {
+        logger.error({ err: error, agentId: echo.agentId }, "Keeper delivery proof failed");
+      });
+  }
+
+  /** Waits for the key's lane, so the answer includes any send or echo already under way. */
+  async sendReceipt(
+    req: KeeperGetSendReceiptRequest,
+  ): Promise<KeeperGetSendReceiptResponse["payload"]> {
+    const { receipts } = this.deps;
+    const { status, receipt } = await receipts.serialize(req.agentId, req.idempotencyKey, () =>
+      receipts.inspect(req.agentId, req.idempotencyKey),
+    );
+    const admission = receipt?.admission;
+    return {
+      requestId: req.requestId,
+      agentId: req.agentId,
+      idempotencyKey: req.idempotencyKey,
+      sendKey: sendKey(req.agentId, req.idempotencyKey),
+      bootId: this.bootId,
+      status,
+      delivery: receipt?.delivery ?? null,
+      admission: admission
+        ? { bootId: admission.bootId, sessionIncarnation: admission.sessionIncarnation }
+        : null,
+      proof: status === "delivered" ? (receipt?.proof ?? null) : null,
+      reason: receipt?.ambiguity ?? null,
+      error: null,
+    };
   }
 
   /** A rejection means nothing was sent, so the receipt must go; one retry, then the error surfaces. */

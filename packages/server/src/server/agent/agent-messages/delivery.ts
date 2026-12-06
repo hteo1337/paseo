@@ -20,6 +20,7 @@ import { resolveAgentPrompt, type ResolvedAgentPrompt } from "../prompt-attachme
 import { envelopeMessage, prepareAgentMessage, type AgentPromptSource } from "./envelope.js";
 import { describeAgentMessage, type AgentMessageBehavior } from "./guidance.js";
 import { findSubmitted } from "./internal/submitted.js";
+import { assertClientMessageIdAllowed } from "../../client-message-id.js";
 import type {
   AgentMessageQueueStore,
   EnqueueStoreInput,
@@ -1247,6 +1248,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     } = {},
   ): Promise<AgentMessageReceipt> {
     if (closed) throw new Error("Agent message delivery is closed");
+    assertClientMessageIdAllowed(message.messageId);
     const { recipientId, fingerprint } = message;
     const { insertBeforeId, resolveAttachments } = options;
     const attachments = [...(message.attachments ?? [])];
@@ -1354,6 +1356,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       send: (joined: JoinedPrompt) => Promise<Result>,
     ): Promise<DirectSendResult<Result>> {
       const { recipientId } = direct;
+      assertClientMessageIdAllowed(direct.messageId);
       // A retried direct send whose earlier attempt was queued must return that queued entry
       // rather than duplicating or interrupting the turn ahead of it.
       if (direct.messageId) {

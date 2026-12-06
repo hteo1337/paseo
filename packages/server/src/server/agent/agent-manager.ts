@@ -1022,6 +1022,20 @@ interface SteerEventBarrier {
   events: AgentStreamEvent[];
 }
 
+/** An echo of a prompt Paseo submitted. Carries identifiers only, never text. */
+export interface SubmittedPromptEcho {
+  agentId: string;
+  clientMessageId: string;
+  /** False when the provider adapter attached the client id itself instead of the provider. */
+  native: boolean;
+  providerMessageId: string | null;
+  providerSessionId: string | null;
+  providerTurnId: string | null;
+  sessionIncarnation: string | null;
+  turnId: string | null;
+  fromHistory: boolean;
+}
+
 export interface AgentControlState {
   sessionIncarnation: string;
   permissionGeneration: number;
@@ -1410,6 +1424,7 @@ export class AgentManager {
   readonly bootId = randomUUID();
   private readonly permissionLedgers = new Map<string, PermissionLedger>();
   private readonly permissionChangeListeners = new Set<(change: PermissionChange) => void>();
+  private readonly promptEchoListeners = new Set<(echo: SubmittedPromptEcho) => void>();
   private readonly foregroundMutationTails = new Map<string, Promise<void>>();
   private readonly replacementMutationTails = new Map<string, Promise<void>>();
   private readonly runs = new AgentRunState();
@@ -5982,6 +5997,13 @@ export class AgentManager {
         this.pendingSubmittedPrompts.delete(clientMessageId);
       });
       this.trackTimelineWrite(agent.id, write);
+      if (stagedSubmittedPromptEcho?.item.type === "user_message") {
+        this.notifySubmittedPromptEcho(agent, clientMessageId, {
+          providerMessageId: stagedSubmittedPromptEcho.item.messageId,
+          turnId,
+          nativeEcho: stagedSubmittedPromptEcho.nativeEcho,
+        });
+      }
     }
     return stagedSubmittedPromptEcho;
   }
@@ -6064,6 +6086,42 @@ export class AgentManager {
   subscribePermissionChanges(listener: (change: PermissionChange) => void): () => void {
     this.permissionChangeListeners.add(listener);
     return () => this.permissionChangeListeners.delete(listener);
+  }
+
+  subscribeSubmittedPromptEchoes(listener: (echo: SubmittedPromptEcho) => void): () => void {
+    this.promptEchoListeners.add(listener);
+    return () => this.promptEchoListeners.delete(listener);
+  }
+
+  private notifySubmittedPromptEcho(
+    agent: ActiveManagedAgent,
+    clientMessageId: string,
+    ids: {
+      providerMessageId?: string;
+      turnId?: string;
+      fromHistory?: boolean;
+      nativeEcho?: { providerTurnId?: string };
+    },
+  ): void {
+    if (this.promptEchoListeners.size === 0) return;
+    const echo: SubmittedPromptEcho = {
+      agentId: agent.id,
+      clientMessageId,
+      native: ids.nativeEcho !== undefined,
+      providerMessageId: ids.providerMessageId ?? null,
+      providerSessionId: agent.persistence?.sessionId ?? null,
+      providerTurnId: ids.nativeEcho?.providerTurnId ?? null,
+      sessionIncarnation: agent.sessionIncarnation ?? null,
+      turnId: ids.turnId ?? null,
+      fromHistory: ids.fromHistory === true,
+    };
+    for (const listener of this.promptEchoListeners) {
+      try {
+        listener(echo);
+      } catch (error) {
+        this.logger.error({ err: error, agentId: agent.id }, "Prompt echo listener failed");
+      }
+    }
   }
 
   private permissionLedgerFor(agentId: string): PermissionLedger {
@@ -8773,7 +8831,10 @@ export class AgentManager {
       if (
         item.type === "user_message" &&
         item.clientMessageId &&
-        (await this.reconcileSubmittedPromptEcho(agent, item, event.turnId))
+        (await this.reconcileSubmittedPromptEcho(agent, item, event.turnId, item.messageId, {
+          fromHistory: options?.fromHistory,
+          nativeEcho: event.nativeEcho,
+        }))
       )
         continue;
 
@@ -9263,9 +9324,16 @@ export class AgentManager {
     item: Extract<AgentTimelineItem, { type: "user_message" }>,
     turnId?: string,
     providerMessageId = item.messageId,
+    origin: { fromHistory?: boolean; nativeEcho?: { providerTurnId?: string } } = {},
   ): Promise<boolean> {
     const { clientMessageId } = item;
     if (!clientMessageId) return false;
+    const notify = () =>
+      this.notifySubmittedPromptEcho(agent, clientMessageId, {
+        providerMessageId,
+        turnId,
+        ...origin,
+      });
     const scope: TimelineScope = { agentId: agent.id };
     const existing = await this.timeline.findSubmittedPrompt(scope, clientMessageId);
     if (!existing) {
@@ -9283,6 +9351,7 @@ export class AgentManager {
           ...(turnId ? { turnId } : {}),
         },
       );
+      notify();
       return true;
     }
     if (existing.item.type !== "user_message") return false;
@@ -9291,6 +9360,7 @@ export class AgentManager {
         providerPromptText: item.text,
       });
     }
+    notify();
     return true;
   }
 

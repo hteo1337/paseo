@@ -259,6 +259,7 @@ describe("keeper atomic send", () => {
           bootId,
           sessionIncarnation: seen.incarnation,
           permissionGeneration: seen.permissionGeneration,
+          nonce: expect.stringMatching(/^[0-9a-f-]{36}$/),
         },
       }),
     ]);

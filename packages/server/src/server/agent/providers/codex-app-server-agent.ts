@@ -4797,6 +4797,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     const params: Record<string, unknown> = {
       threadId: this.currentThreadId,
       input,
+      // Codex returns this as the user item clientId, the only native delivery echo.
+      ...(options?.clientMessageId ? { clientUserMessageId: options.clientMessageId } : {}),
     };
     const { approvalPolicy, sandboxPolicyType } = this.applyTurnWorkflowPolicy(params, preset);
 
@@ -7890,7 +7892,16 @@ export class CodexAppServerAgentSession implements AgentSession {
     const clientMessageId = timelineItem.clientMessageId ?? this.activeClientMessageId;
     const item = clientMessageId ? { ...timelineItem, clientMessageId } : timelineItem;
     this.activeClientMessageId = null;
-    this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, item });
+    // Only an id Codex returned itself is native; the fallback above is this session's guess.
+    const nativeEcho = timelineItem.clientMessageId
+      ? { providerTurnId: parsed.turnId ?? undefined }
+      : undefined;
+    this.emitEvent({
+      type: "timeline",
+      provider: CODEX_PROVIDER,
+      item,
+      ...(nativeEcho ? { nativeEcho } : {}),
+    });
   }
 
   private logMcpStartupStatus(params: unknown): void {

@@ -1536,6 +1536,7 @@ type KeeperResponseType =
   | "keeper.agent.send_message.response"
   | "keeper.agent.answer_question.response"
   | "keeper.agent.get_pending_request.response"
+  | "keeper.agent.get_send_receipt.response"
   | "keeper.events.read.response";
 type KeeperPayload<T extends KeeperResponseType> = Extract<
   SessionOutboundMessage,
@@ -4904,6 +4905,14 @@ export class DaemonClientCore {
     return this.keeperRequest(
       { type: "keeper.agent.get_pending_request.request", ...params },
       "keeper.agent.get_pending_request.response",
+    );
+  }
+
+  /** Read-only: reports whether a guarded send was proven delivered. It never sends. */
+  async keeperGetSendReceipt(params: { agentId: string; idempotencyKey: string }) {
+    return this.keeperRequest(
+      { type: "keeper.agent.get_send_receipt.request", ...params },
+      "keeper.agent.get_send_receipt.response",
     );
   }
 
