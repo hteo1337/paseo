@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Logger } from "pino";
 import type {
   KeeperEvent,
@@ -367,6 +368,7 @@ export class KeeperControl {
     let admitted;
     const matched: { state: AgentControlState | null } = { state: null };
     const held: { outcome: ReceiptOutcome | null } = { outcome: null };
+    const nonce = randomUUID();
     try {
       admitted = await agentManager.admitGuarded(
         req.agentId,
@@ -380,6 +382,7 @@ export class KeeperControl {
               bootId: this.bootId,
               sessionIncarnation: seen.sessionIncarnation,
               permissionGeneration: seen.permissionGeneration,
+              nonce,
             });
             if (outcome.kind !== "none") {
               held.outcome = outcome;
@@ -394,7 +397,9 @@ export class KeeperControl {
         },
         async (context) => {
           matched.state = context.state;
-          const options = { clientMessageId: `${KEEPER_MESSAGE_PREFIX}${req.idempotencyKey}` };
+          const options = {
+            clientMessageId: `${KEEPER_MESSAGE_PREFIX}${nonce}:${req.idempotencyKey}`,
+          };
           if (context.state.hasActiveTurn) {
             if (req.onActiveTurn === "reject") throw new AdmissionRefused("turn_active");
             // Steering keeps the current turn: acknowledge the provider's accepted
@@ -436,6 +441,7 @@ export class KeeperControl {
         bootId: this.bootId,
         sessionIncarnation: matchedState.sessionIncarnation,
         permissionGeneration: matchedState.permissionGeneration,
+        nonce,
       });
     } catch (error) {
       // The provider may have the message; the pending receipt makes every retry report that.
@@ -453,12 +459,16 @@ export class KeeperControl {
     // An id the adapter attached from its own bookkeeping says nothing about the provider.
     if (!echo.native || echo.fromHistory) return;
     if (!echo.clientMessageId.startsWith(KEEPER_MESSAGE_PREFIX)) return;
-    const key = echo.clientMessageId.slice(KEEPER_MESSAGE_PREFIX.length);
+    const rest = echo.clientMessageId.slice(KEEPER_MESSAGE_PREFIX.length);
+    const split = rest.indexOf(":");
+    if (split <= 0) return;
+    const nonce = rest.slice(0, split);
+    const key = rest.slice(split + 1);
     const { receipts, outbox, logger } = this.deps;
     const bootId = this.bootId;
     void receipts
       .serialize(echo.agentId, key, async () => {
-        const outcome = await receipts.attachEcho(echo.agentId, key, { ...echo, bootId });
+        const outcome = await receipts.attachEcho(echo.agentId, key, { ...echo, bootId, nonce });
         if (outcome.kind !== "delivered" && outcome.kind !== "ambiguous") return;
         const delivered = outcome.kind === "delivered";
         outbox.append({

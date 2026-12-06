@@ -8,6 +8,8 @@ export interface ReceiptAdmission {
   bootId: string;
   sessionIncarnation: string;
   permissionGeneration: number;
+  /** Random per admission; only an echo carrying it can bind to this receipt. */
+  nonce?: string;
 }
 
 const ReceiptSchema = z.object({
@@ -18,6 +20,7 @@ const ReceiptSchema = z.object({
       bootId: z.string(),
       sessionIncarnation: z.string(),
       permissionGeneration: z.number().int().nonnegative(),
+      nonce: z.string().optional(),
     })
     .optional(),
   state: z.enum(["pending", "completed"]),
@@ -42,6 +45,7 @@ export type DeliveryProof = NonNullable<Receipt["proof"]>;
 
 export interface EchoIdentity {
   bootId: string;
+  nonce: string;
   sessionIncarnation: string | null;
   providerSessionId: string | null;
   providerMessageId: string | null;
@@ -139,6 +143,9 @@ export class KeeperSendReceipts {
   async attachEcho(agentId: string, key: string, echo: EchoIdentity): Promise<EchoOutcome> {
     const receipt = await this.read(agentId, key);
     if (!receipt) return { kind: "none" };
+    // Another sender reusing the key cannot know the nonce; its echo neither proves nor taints.
+    if (!receipt.admission?.nonce || receipt.admission.nonce !== echo.nonce)
+      return { kind: "unchanged" };
     if (receipt.ambiguity) return { kind: "unchanged" };
     const admitted =
       receipt.admission?.bootId === echo.bootId &&

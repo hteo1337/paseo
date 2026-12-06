@@ -60,6 +60,12 @@ function sendParams(h: Harness, seen: Awaited<ReturnType<typeof observe>>, key: 
   };
 }
 
+// The id the daemon sent: only the admission's own nonce binds an echo to the receipt.
+async function sentId(h: Harness, key: string): Promise<string> {
+  const { receipt: stored } = await new KeeperSendReceipts(h.receiptDir).inspect(h.agentId, key);
+  return `keeper:${stored?.admission?.nonce}:${key}`;
+}
+
 const receipt = (h: Harness, key: string) =>
   h.ctx.client.keeperGetSendReceipt({ agentId: h.agentId, idempotencyKey: key });
 
@@ -83,7 +89,7 @@ describe("keeper reply delivery proof", () => {
     });
 
     h.provider.session.echoUserMessage({
-      clientMessageId: "keeper:r1",
+      clientMessageId: await sentId(h, "r1"),
       messageId: "provider-msg-1",
       turnId: "ctl-turn-0",
       text: `${SECRET} r1`,
@@ -129,7 +135,10 @@ describe("keeper reply delivery proof", () => {
     const release = h.provider.holdStartTurn();
     const sending = h.ctx.client.keeperSendMessage(sendParams(h, seen, "r2"));
     await until(() => h.provider.heldStarts === 1, "held start");
-    h.provider.session.echoUserMessage({ clientMessageId: "keeper:r2", messageId: "early-msg" });
+    h.provider.session.echoUserMessage({
+      clientMessageId: await sentId(h, "r2"),
+      messageId: "early-msg",
+    });
     release();
     expect(await sending).toMatchObject({ result: "accepted", delivery: "turn_started" });
     const proven = await settled(h, "r2", "delivered");
@@ -148,7 +157,7 @@ describe("keeper reply delivery proof", () => {
     expect(await h.ctx.client.keeperSendMessage(steer)).toMatchObject({ delivery: "steered" });
     expect(await receipt(h, "r3b")).toMatchObject({ status: "accepted", proof: null });
     h.provider.session.echoUserMessage({
-      clientMessageId: "keeper:r3b",
+      clientMessageId: await sentId(h, "r3b"),
       messageId: "steer-msg",
       turnId: "ctl-turn-0",
     });
@@ -162,22 +171,25 @@ describe("keeper reply delivery proof", () => {
     const h = await setup();
     const seen = await observe(h);
     await h.ctx.client.keeperSendMessage(sendParams(h, seen, "r4"));
-    h.provider.session.echoUserMessage({ clientMessageId: "keeper:r4", turnId: "ctl-turn-0" });
+    h.provider.session.echoUserMessage({
+      clientMessageId: await sentId(h, "r4"),
+      turnId: "ctl-turn-0",
+    });
     // The adapter's own guess carries every id and still counts for nothing.
     h.provider.session.echoUserMessage({
-      clientMessageId: "keeper:r4",
+      clientMessageId: await sentId(h, "r4"),
       messageId: "guessed-msg",
       turnId: "ctl-turn-0",
       native: false,
     });
     h.provider.session.echoUserMessage({
-      clientMessageId: "keeper:r4",
+      clientMessageId: await sentId(h, "r4"),
       messageId: "msg-a",
       turnId: "ctl-turn-0",
     });
     expect((await settled(h, "r4", "delivered")).proof?.providerMessageId).toBe("msg-a");
     h.provider.session.echoUserMessage({
-      clientMessageId: "keeper:r4",
+      clientMessageId: await sentId(h, "r4"),
       messageId: "msg-b",
       turnId: "ctl-turn-0",
     });
@@ -190,6 +202,32 @@ describe("keeper reply delivery proof", () => {
     expect(h.provider.callsOf("startTurn")).toHaveLength(1);
   });
 
+  test("an echo that reuses the key without the admission's nonce is ignored", async () => {
+    const h = await setup();
+    await h.ctx.client.keeperSendMessage(sendParams(h, await observe(h), "r6"));
+    for (const clientMessageId of ["keeper:r6", "keeper:guess:r6"]) {
+      h.provider.session.echoUserMessage({
+        clientMessageId,
+        messageId: "forged",
+        turnId: "ctl-turn-0",
+      });
+    }
+    h.provider.session.echoUserMessage({
+      clientMessageId: await sentId(h, "r6"),
+      messageId: "real-msg",
+      turnId: "ctl-turn-0",
+    });
+    expect((await settled(h, "r6", "delivered")).proof?.providerMessageId).toBe("real-msg");
+    h.provider.session.echoUserMessage({
+      clientMessageId: "keeper:guess:r6",
+      messageId: "forged-2",
+      turnId: "ctl-turn-0",
+    });
+    const page = await h.ctx.client.keeperReadEvents({ cursor: null, limit: 100, waitMs: 500 });
+    expect(page.events.map((event) => event.type)).not.toContain("send.delivery_ambiguous");
+    expect(await receipt(h, "r6")).toMatchObject({ status: "delivered" });
+  });
+
   test("an echo from a replaced session is never delivery in the original one", async () => {
     const h = await setup();
     const seen = await observe(h);
@@ -199,7 +237,7 @@ describe("keeper reply delivery proof", () => {
     await h.ctx.daemon.daemon.agentManager.reloadAgentSession(h.agentId);
     expect(h.provider.sessions).toHaveLength(2);
     h.provider.session.echoUserMessage({
-      clientMessageId: "keeper:r5",
+      clientMessageId: await sentId(h, "r5"),
       messageId: "other-session-msg",
       turnId: "ctl-turn-0",
     });

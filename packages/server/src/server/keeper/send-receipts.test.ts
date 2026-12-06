@@ -4,9 +4,15 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { KeeperSendReceipts, type EchoIdentity } from "./send-receipts.js";
 
-const ADMISSION = { bootId: "boot-1", sessionIncarnation: "inc-1", permissionGeneration: 3 };
+const ADMISSION = {
+  bootId: "boot-1",
+  sessionIncarnation: "inc-1",
+  permissionGeneration: 3,
+  nonce: "n-1",
+};
 const ECHO: EchoIdentity = {
   bootId: "boot-1",
+  nonce: "n-1",
   sessionIncarnation: "inc-1",
   providerSessionId: "provider-session",
   providerMessageId: "msg-1",
@@ -97,6 +103,19 @@ describe("keeper send receipt delivery proof", () => {
     expect((await receipts.inspect("a", "k")).status).toBe("delivered");
   });
 
+  test("an echo without this admission's nonce neither proves nor taints the receipt", async () => {
+    const { receipts } = store();
+    await receipts.reserve("a", "k", "fp", ADMISSION);
+    await receipts.complete("a", "k", "fp", "turn_started", ADMISSION);
+    const forged = { ...ECHO, nonce: "guess" };
+    expect(await receipts.attachEcho("a", "k", forged)).toEqual({ kind: "unchanged" });
+    expect((await receipts.inspect("a", "k")).status).toBe("accepted");
+    expect(await receipts.attachEcho("a", "k", ECHO)).toMatchObject({ kind: "delivered" });
+    const conflicting = { ...forged, providerMessageId: "msg-2" };
+    expect(await receipts.attachEcho("a", "k", conflicting)).toEqual({ kind: "unchanged" });
+    expect((await receipts.inspect("a", "k")).status).toBe("delivered");
+  });
+
   test("a receipt without an admitted identity or one that cannot be read is unknown", async () => {
     const { directory, receipts } = store();
     await receipts.reserve("a", "k", "fp", ADMISSION);
@@ -105,7 +124,9 @@ describe("keeper send receipt delivery proof", () => {
       path.join(directory, file),
       JSON.stringify({ fingerprint: "fp", state: "completed", delivery: "turn_started" }),
     );
-    expect(await receipts.attachEcho("a", "k", ECHO)).toMatchObject({ kind: "ambiguous" });
+    // Without a nonce no echo can be attributed to this send, so none proves or taints it.
+    expect(await receipts.attachEcho("a", "k", ECHO)).toEqual({ kind: "unchanged" });
+    expect((await receipts.inspect("a", "k")).status).toBe("accepted");
     writeFileSync(path.join(directory, file), "{ torn");
     expect(await receipts.inspect("a", "k")).toEqual({ status: "unknown", receipt: null });
     await expect(receipts.attachEcho("a", "k", ECHO)).rejects.toThrow();
