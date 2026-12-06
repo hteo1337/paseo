@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { KEEPER_CLIENT_MESSAGE_PREFIX } from "../client-message-id.js";
 import type { Logger } from "pino";
 import type {
   KeeperEvent,
@@ -38,7 +39,7 @@ const DETAIL_INPUT_LIMIT = 8_000;
 const DETAIL_TEXT_LIMIT = 2_000;
 const DEFAULT_EVENT_LIMIT = 100;
 const START_TIMEOUT_MS = 60_000;
-const KEEPER_MESSAGE_PREFIX = "keeper:";
+const KEEPER_MESSAGE_PREFIX = KEEPER_CLIENT_MESSAGE_PREFIX;
 
 type SendPayload = KeeperSendMessageResponse["payload"];
 type AnswerPayload = KeeperAnswerQuestionResponse["payload"];

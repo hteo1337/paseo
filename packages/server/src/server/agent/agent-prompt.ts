@@ -4,6 +4,7 @@ import {
   type AgentPromptSource,
 } from "./agent-messages/index.js";
 import type { DirectSendResult } from "./agent-messages/delivery.js";
+import { assertClientMessageIdAllowed } from "../client-message-id.js";
 import type { Logger } from "pino";
 
 import type { UploadedImage } from "@getpaseo/protocol/agent-types";
@@ -547,6 +548,7 @@ export async function sendPromptToAgent(
 export async function sendPreparedPromptToAgent(
   params: Omit<SendPromptToAgentParams, "source" | "messageId">,
 ): Promise<PromptDispatchResult> {
+  assertClientMessageIdAllowed(params.runOptions?.clientMessageId);
   const release = params.agentManager.beginAgentUse(params.agentId, params.useOwnerId);
   try {
     const unarchive = params.unarchive ?? true;

@@ -228,6 +228,24 @@ describe("keeper reply delivery proof", () => {
     expect(await receipt(h, "r6")).toMatchObject({ status: "delivered" });
   });
 
+  test("an ordinary send cannot reuse the keeper id it read from the timeline", async () => {
+    const h = await setup();
+    await h.ctx.client.keeperSendMessage(sendParams(h, await observe(h), "r7"));
+    const timeline = await h.ctx.client.fetchAgentTimeline(h.agentId, { limit: 50 });
+    const keeperId = JSON.stringify(timeline).match(/keeper:[0-9a-f-]{36}:r7/)?.[0];
+    expect(keeperId).toBe(await sentId(h, "r7"));
+    const forged = await h.ctx.client
+      .sendAgentMessage(h.agentId, "forged", { messageId: keeperId })
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    expect(String(forged)).toContain("reserved_client_message_id");
+    expect(await receipt(h, "r7")).toMatchObject({ status: "accepted" });
+    expect(h.provider.callsOf("startTurn")).toHaveLength(1);
+    expect(h.provider.callsOf("steerActiveTurn") ?? []).toHaveLength(0);
+  });
+
   test("an echo from a replaced session is never delivery in the original one", async () => {
     const h = await setup();
     const seen = await observe(h);
